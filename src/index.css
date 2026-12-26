@@ -1,0 +1,139 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Barlow Condensed", "PingFang TC", "Noto Sans TC", sans-serif;
+  --font-sans: "DM Sans", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #0A0A0C;
+  --color-surface: #141418;
+  --color-surface-elevated: #1C1C22;
+  --color-line: #26262E;
+  --color-ink: #F4F4F5;
+  --color-ink-muted: #9898A4;
+}
+
+:root {
+  color-scheme: dark;
+  --accent: #C5F82A;
+  --accent-ink: #0A0A0C;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background-color: #0A0A0C;
+  color: #F4F4F5;
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom precision sliders */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].studio-slider:focus {
+  outline: none;
+}
+
+input[type="range"].studio-slider::-webkit-slider-runnable-track {
+  height: 3px;
+  background: #2C2C35;
+  border-radius: 1px;
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 20px;
+  margin-top: -8.5px;
+  background: var(--accent, #C5F82A);
+  border: 2px solid #0A0A0C;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].studio-slider:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+
+input[type="range"].studio-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px #0A0A0C, 0 0 0 4px var(--accent, #C5F82A);
+}
+
+input[type="range"].studio-slider::-moz-range-track {
+  height: 3px;
+  background: #2C2C35;
+  border-radius: 1px;
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 14px;
+  height: 20px;
+  background: var(--accent, #C5F82A);
+  border: 2px solid #0A0A0C;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+
+/* Hide scrollbars on preset horizontal strip while keeping touch scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Shutter flash animation */
+@keyframes shutter-flash {
+  0% { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+
+.animate-shutter-flash {
+  animation: shutter-flash 190ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Subtle bottom sheet reveal */
+@keyframes sheet-up {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-up 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-shutter-flash,
+  .animate-sheet-up {
+    animation: none !important;
+  }
+}

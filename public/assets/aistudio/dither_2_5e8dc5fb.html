@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>點陣藝術渲染器 - 自定義序列版</title>
+    <style>
+        :root { --bg: #121212; --panel: #ffffff; --accent: #e67e22; }
+        body {
+            font-family: "Microsoft JhengHei", sans-serif;
+            background-color: var(--bg);
+            margin: 0;
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+            color: #fff;
+        }
+        .sidebar {
+            width: 320px;
+            background: var(--panel);
+            padding: 20px;
+            box-shadow: 4px 0 15px rgba(0,0,0,0.5);
+            z-index: 10;
+            overflow-y: auto;
+            color: #333;
+        }
+        .main-view {
+            flex-grow: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            background-image: radial-gradient(#333 1px, transparent 1px);
+            background-size: 20px 20px;
+            overflow: auto;
+        }
+        .control-group {
+            margin-bottom: 15px;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 10px;
+        }
+        .export-group {
+            background: #f9f9f9;
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid #ddd;
+            margin-top: 10px;
+        }
+        label { display: block; font-size: 0.85em; margin-bottom: 6px; font-weight: bold; }
+        input[type="range"], select, input[type="number"] { width: 100%; cursor: pointer; box-sizing: border-box; }
+        input[type="number"] { padding: 5px; border: 1px solid #ccc; border-radius: 4px; }
+        
+        .btn-action {
+            width: 100%;
+            padding: 12px;
+            color: #fff;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            margin-top: 8px;
+            transition: opacity 0.2s;
+            font-size: 0.9em;
+            border-radius: 4px;
+        }
+        .btn-action:hover { opacity: 0.8; }
+        .btn-download-single { background: #27ae60; }
+        .btn-export-seq { background: var(--accent); }
+
+        .zoom-controls {
+            position: absolute;
+            right: 25px;
+            bottom: 25px;
+            display: flex;
+            gap: 12px;
+        }
+        .zoom-btn {
+            width: 50px;
+            height: 50px;
+            background: #fff;
+            border: 3px solid #000;
+            color: #000;
+            font-size: 28px;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 5px 5px 0px rgba(0,0,0,0.3);
+        }
+
+        canvas { image-rendering: pixelated; box-shadow: 0 0 40px rgba(0,0,0,0.9); background-color: #000; }
+        .val { float: right; color: #999; }
+        h3 { margin: 10px 0; font-size: 1em; color: var(--accent); }
+    </style>
+</head>
+<body>
+
+<div class="sidebar">
+    <h2 style="margin:0 0 20px 0;">渲染參數</h2>
+    
+    <div class="control-group">
+        <label>導入圖片</label>
+        <input type="file" id="upload" accept="image/*">
+    </div>
+
+    <div class="control-group">
+        <label>像素顆粒 <span class="val" id="pixelSizeVal">2</span></label>
+        <input type="range" id="pixelSize" min="1" max="10" step="1" value="2">
+    </div>
+
+    <div class="control-group">
+        <label>即時抖動強度 <span class="val" id="ditherVal">1.0</span></label>
+        <input type="range" id="ditherAmount" min="0" max="2" step="0.1" value="1">
+    </div>
+
+    <div class="control-group">
+        <label>影像對比 <span class="val" id="contrastVal">1.2</span></label>
+        <input type="range" id="contrast" min="0.5" max="3" step="0.1" value="1.2">
+    </div>
+
+    <div class="control-group">
+        <label>渲染風格</label>
+        <select id="filterType">
+            <option value="custom">樣例原色 (紫灰點陣)</option>
+            <option value="retro8">經典 8-Bit (復古色彩)</option>
+            <option value="adaptive">智慧適應 (全彩點陣)</option>
+            <option value="grayscale">黑白影像 (灰階點陣)</option>
+            <option value="waveform">波形干擾 (動態扭曲)</option>
+            <option value="rgbsplit">色散效果 (RGB Split)</option>
+            <option value="scanline">虛擬螢幕 (掃描線)</option>
+            <option value="emerald">翡翠電子 (GameBoy)</option>
+        </select>
+    </div>
+
+    <div class="export-group">
+        <h3>序列匯出設定</h3>
+        <label>起始強度 (Start)</label>
+        <input type="number" id="seqStart" value="2.0" step="0.1" min="0" max="2">
+        <label style="margin-top:8px;">結束強度 (End)</label>
+        <input type="number" id="seqEnd" value="0.0" step="0.1" min="0" max="2">
+        <label style="margin-top:8px;">總幀數 (Total Frames)</label>
+        <input type="number" id="seqFrames" value="12" min="2" max="100">
+        
+        <button class="btn-action btn-export-seq" id="exportSequence" style="margin-top:15px;">執行批量匯出 (PNG)</button>
+    </div>
+
+    <button class="btn-action btn-download-single" id="downloadCurrent" style="margin-top:20px;">下載當前單圖</button>
+</div>
+
+<div class="main-view">
+    <canvas id="output"></canvas>
+    <div class="zoom-controls">
+        <button class="zoom-btn" id="zoomOut">−</button>
+        <button class="zoom-btn" id="zoomIn">+</button>
+    </div>
+</div>
+
+<script>
+    const upload = document.getElementById('upload');
+    const canvas = document.getElementById('output');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    
+    let sourceImg = null;
+    let displayZoom = 1.0;
+
+    const params = {
+        pixelSize: document.getElementById('pixelSize'),
+        ditherAmount: document.getElementById('ditherAmount'),
+        contrast: document.getElementById('contrast'),
+        filterType: document.getElementById('filterType')
+    };
+
+    const palCustom = [[255,255,255],[0,0,0],[33,42,56],[57,71,89],[230,188,172],[166,106,80],[128,80,144],[160,112,176]];
+    const pal8Bit = [[0,0,0],[255,255,255],[255,0,0],[0,255,0],[0,0,255],[255,255,0],[255,0,255],[0,255,255],[128,128,128],[128,0,0],[128,128,0],[0,128,0]];
+    const palEmerald = [[15,56,15],[48,98,48],[139,172,15],[155,188,15]];
+
+    upload.onchange = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            sourceImg = new Image();
+            sourceImg.onload = () => {
+                displayZoom = Math.min(window.innerWidth*0.6 / sourceImg.width, window.innerHeight*0.8 / sourceImg.height, 1);
+                render();
+            };
+            sourceImg.src = event.target.result;
+        };
+        reader.readAsDataURL(file);
+    };
+
+    Object.values(params).forEach(el => {
+        el.oninput = () => {
+            let displayId = el.id === 'ditherAmount' ? 'ditherVal' : el.id + 'Val';
+            if(document.getElementById(displayId)) document.getElementById(displayId).innerText = el.value;
+            render();
+        };
+    });
+
+    document.getElementById('zoomIn').onclick = () => { displayZoom *= 1.2; updateSize(); };
+    document.getElementById('zoomOut').onclick = () => { displayZoom /= 1.2; updateSize(); };
+
+    function render(customDither = null) {
+        if (!sourceImg) return;
+        const pSize = parseInt(params.pixelSize.value);
+        const contrast = parseFloat(params.contrast.value);
+        const dither = customDither !== null ? customDither : parseFloat(params.ditherAmount.value);
+        const filter = params.filterType.value;
+
+        const w = Math.max(1, Math.floor(sourceImg.width / pSize));
+        const h = Math.max(1, Math.floor(sourceImg.height / pSize));
+        canvas.width = w; canvas.height = h;
+
+        ctx.filter = `contrast(${contrast})`;
+        if (filter === 'waveform') {
+            for (let i = 0; i < h; i++) {
+                const xOffset = Math.sin(i * 0.2) * 5; 
+                ctx.drawImage(sourceImg, 0, (i * sourceImg.height / h), sourceImg.width, (sourceImg.height / h), xOffset * (sourceImg.width/w), i, w, 1);
+            }
+        } else {
+            ctx.drawImage(sourceImg, 0, 0, w, h);
+        }
+        ctx.filter = 'none';
+
+        let imgData = ctx.getImageData(0, 0, w, h);
+        let data = imgData.data;
+
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const i = (y * w + x) * 4;
+                let r = data[i], g = data[i+1], b = data[i+2];
+                if (filter === 'rgbsplit' && x > 2) {
+                    r = data[i - 8] || r; b = data[i + 8] || b;
+                }
+                const closest = findColor(r, g, b, filter, y);
+                if (filter === 'scanline' && y % 2 === 0) {
+                    data[i] = closest[0] * 0.7; data[i+1] = closest[1] * 0.7; data[i+2] = closest[2] * 0.7;
+                } else {
+                    data[i] = closest[0]; data[i+1] = closest[1]; data[i+2] = closest[2];
+                }
+                const er = (r - closest[0]) * dither;
+                const eg = (g - closest[1]) * dither;
+                const eb = (b - closest[2]) * dither;
+                distributeError(data, x, y, w, h, er, eg, eb);
+            }
+        }
+        ctx.putImageData(imgData, 0, 0);
+        updateSize();
+    }
+
+    document.getElementById('downloadCurrent').onclick = () => {
+        if (!sourceImg) return alert("請先導入圖片");
+        const link = document.createElement('a');
+        link.download = `pixelart-export.png`;
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+    };
+
+    // 自定義序列匯出邏輯
+    document.getElementById('exportSequence').onclick = async () => {
+        if (!sourceImg) return alert("請先導入圖片");
+        
+        const startVal = parseFloat(document.getElementById('seqStart').value);
+        const endVal = parseFloat(document.getElementById('seqEnd').value);
+        const totalFrames = parseInt(document.getElementById('seqFrames').value);
+        const originalDither = parseFloat(params.ditherAmount.value);
+
+        if (isNaN(startVal) || isNaN(endVal) || totalFrames < 2) {
+            return alert("請輸入有效的匯出參數");
+        }
+
+        const btn = document.getElementById('exportSequence');
+        btn.disabled = true;
+        btn.innerText = "匯出中...";
+
+        for (let i = 0; i < totalFrames; i++) {
+            // 線性插值計算當前抖動強度
+            const currentDither = startVal + (endVal - startVal) * (i / (totalFrames - 1));
+            const formattedDither = currentDither.toFixed(2);
+            
+            // 更新渲染
+            render(parseFloat(formattedDither));
+
+            // 下載檔案
+            const link = document.createElement('a');
+            link.download = `frame_${String(i).padStart(3, '0')}_dither_${formattedDither}.png`;
+            link.href = canvas.toDataURL("image/png");
+            link.click();
+
+            // 延遲以確保瀏覽器處理
+            await new Promise(resolve => setTimeout(resolve, 400));
+        }
+
+        // 還原狀態
+        params.ditherAmount.value = originalDither;
+        document.getElementById('ditherVal').innerText = originalDither;
+        render();
+        
+        btn.disabled = false;
+        btn.innerText = "執行批量匯出 (PNG)";
+        alert(`已嘗試匯出 ${totalFrames} 幀。請檢查下載資料夾。`);
+    };
+
+    function findColor(r, g, b, type, y) {
+        let pal = palCustom;
+        if (type === 'retro8') pal = pal8Bit;
+        if (type === 'emerald') pal = palEmerald;
+        if (type === 'grayscale') {
+            const v = (r * 0.299 + g * 0.587 + b * 0.114);
+            const stepped = Math.round(v / 64) * 64;
+            return [stepped, stepped, stepped];
+        }
+        if (['adaptive', 'waveform', 'rgbsplit', 'scanline'].includes(type)) {
+            return [Math.round(r/64)*64, Math.round(g/64)*64, Math.round(b/64)*64];
+        }
+        let min = Infinity, chosen = pal[0];
+        for (let c of pal) {
+            const d = Math.pow(r-c[0],2) + Math.pow(g-c[1],2) + Math.pow(b-c[2],2);
+            if (d < min) { min = d; chosen = c; }
+        }
+        return chosen;
+    }
+
+    function distributeError(data, x, y, w, h, er, eg, eb) {
+        const s = [{dx:1, dy:0, f:7/16}, {dx:-1, dy:1, f:3/16}, {dx:0, dy:1, f:5/16}, {dx:1, dy:1, f:1/16}];
+        for (let m of s) {
+            const nx = x + m.dx, ny = y + m.dy;
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                const i = (ny * w + nx) * 4;
+                data[i] += er * m.f; data[i+1] += eg * m.f; data[i+2] += eb * m.f;
+            }
+        }
+    }
+
+    function updateSize() {
+        if (!sourceImg) return;
+        const pSize = parseInt(params.pixelSize.value);
+        canvas.style.width = (canvas.width * pSize * displayZoom) + 'px';
+        canvas.style.height = (canvas.height * pSize * displayZoom) + 'px';
+    }
+</script>
+
+</body>
+</html>

@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visual Processor - Advanced Workstation</title>
+    <style>
+        :root {
+            --bg-sidebar: #ffffff;
+            --bg-preview: #e5e5e5;
+            --text-main: #222222;
+            --text-sub: #666666;
+            --accent: #000000;
+            --border: #cccccc;
+            --font-main: 'Verdana', 'Helvetica Neue', 'Arial', sans-serif;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            height: 100vh;
+            width: 100vw;
+            overflow: hidden;
+            font-family: var(--font-main);
+            color: var(--text-main);
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* 頂部狀態列 */
+        .top-bar {
+            height: 28px;
+            background: #d4d4d4;
+            border-bottom: 1px solid #999;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 15px;
+            font-size: 10px;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            flex-shrink: 0;
+            z-index: 10;
+        }
+
+        /* 主工作區 */
+        .workspace {
+            display: flex;
+            flex: 1;
+            height: calc(100vh - 28px);
+        }
+
+        /* 左側操作面板 */
+        .sidebar {
+            width: 340px;
+            background: var(--bg-sidebar);
+            border-right: 1px solid var(--border);
+            padding: 30px 25px;
+            display: flex;
+            flex-direction: column;
+            gap: 25px;
+            overflow-y: auto; /* 內容多時可滾動 */
+            flex-shrink: 0;
+            z-index: 5;
+        }
+
+        /* 自定義滾動條樣式 */
+        .sidebar::-webkit-scrollbar {
+            width: 6px;
+        }
+        .sidebar::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+        .sidebar::-webkit-scrollbar-thumb {
+            background: #bbb;
+        }
+        .sidebar::-webkit-scrollbar-thumb:hover {
+            background: #888;
+        }
+
+        .brand {
+            font-size: 28px;
+            font-weight: 900;
+            letter-spacing: -1px;
+            color: var(--accent);
+            border-bottom: 2px solid var(--accent);
+            padding-bottom: 15px;
+            margin-bottom: 10px;
+        }
+
+        .brand span {
+            display: block;
+            font-size: 10px;
+            font-weight: normal;
+            letter-spacing: 3px;
+            margin-top: 5px;
+            color: var(--text-sub);
+            text-transform: uppercase;
+        }
+
+        /* 控制區塊標題 */
+        .section-title {
+            font-size: 10px;
+            font-weight: bold;
+            text-transform: uppercase;
+            color: #000;
+            border-left: 3px solid #000;
+            padding-left: 8px;
+            margin-bottom: 15px;
+            letter-spacing: 1px;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-bottom: 15px;
+        }
+
+        .label-text {
+            font-size: 11px;
+            color: var(--text-sub);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .val-display {
+            font-family: monospace;
+            color: #000;
+            background: #eee;
+            padding: 2px 5px;
+            font-size: 10px;
+            min-width: 35px;
+            text-align: center;
+        }
+
+        /* 輸入元件 */
+        input[type="file"] {
+            font-size: 10px;
+            padding: 8px;
+            background: #f4f4f4;
+            border: 1px solid #ddd;
+            width: 100%;
+        }
+
+        input[type="range"] {
+            width: 100%;
+            height: 4px;
+            background: #eee;
+            appearance: none;
+            outline: none;
+            cursor: ew-resize;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            appearance: none;
+            width: 12px;
+            height: 12px;
+            background: var(--accent);
+            border: 1px solid #fff;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+            cursor: ew-resize;
+        }
+
+        .color-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+        
+        input[type="color"] {
+            width: 100%;
+            height: 35px;
+            border: 1px solid #ccc;
+            padding: 0;
+            background: none;
+            cursor: pointer;
+        }
+
+        .btn-main {
+            background: #222;
+            color: #fff;
+            border: none;
+            padding: 15px;
+            font-family: var(--font-main);
+            font-size: 12px;
+            font-weight: bold;
+            letter-spacing: 1px;
+            cursor: pointer;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            text-align: center;
+            margin-top: 20px;
+            width: 100%;
+        }
+
+        .btn-main:hover {
+            background: #000;
+            transform: translateY(-1px);
+        }
+
+        .reset-link {
+            font-size: 10px;
+            text-align: right;
+            color: #888;
+            cursor: pointer;
+            text-decoration: underline;
+            margin-bottom: 5px;
+        }
+
+        /* 右側預覽區 */
+        .preview-area {
+            flex: 1;
+            background-color: var(--bg-preview);
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* 裝飾性裁切標記 */
+        .bracket {
+            position: absolute;
+            width: 25px;
+            height: 25px;
+            border-color: #999;
+            border-style: solid;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .tl { top: 25px; left: 25px; border-width: 2px 0 0 2px; }
+        .tr { top: 25px; right: 25px; border-width: 2px 2px 0 0; }
+        .bl { bottom: 60px; left: 25px; border-width: 0 0 2px 2px; }
+        .br { bottom: 60px; right: 25px; border-width: 0 2px 2px 0; }
+
+        /* Canvas 視口 */
+        .viewport {
+            flex: 1;
+            overflow: auto;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 40px;
+        }
+
+        canvas {
+            box-shadow: 0 20px 50px rgba(0,0,0,0.15);
+            transition: transform 0.1s linear;
+            background-image: linear-gradient(45deg, #ddd 25%, transparent 25%), linear-gradient(-45deg, #ddd 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ddd 75%), linear-gradient(-45deg, transparent 75%, #ddd 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+        }
+
+        .empty-state {
+            color: #999;
+            font-size: 12px;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            border: 2px dashed #bbb;
+            padding: 50px;
+            text-align: center;
+        }
+
+        /* 底部控制條 */
+        .preview-controls {
+            height: 40px;
+            background: #fff;
+            border-top: 1px solid #ccc;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 20px;
+            font-size: 11px;
+            color: #444;
+            z-index: 20;
+        }
+
+        .zoom-controls {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .zoom-btn {
+            cursor: pointer;
+            width: 24px;
+            height: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #ccc;
+            background: #f9f9f9;
+            font-weight: bold;
+        }
+
+        .zoom-btn:hover {
+            background: #222;
+            color: #fff;
+            border-color: #222;
+        }
+
+    </style>
+</head>
+<body>
+
+    <!-- Top Bar -->
+    <div class="top-bar">
+        <span>Workstation v3.0</span>
+        <span>Image Processing Unit</span>
+    </div>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+        
+        <!-- Sidebar (Left) -->
+        <div class="sidebar">
+            <div class="brand">
+                OU / PROCESS
+                <span>Advanced Thresholding</span>
+            </div>
+
+            <!-- 1. Input -->
+            <div class="control-group">
+                <span class="label-text">Source Input</span>
+                <input type="file" id="imageUpload" accept="image/*">
+            </div>
+
+            <hr style="border:0; border-top:1px solid #eee; margin: 15px 0;">
+
+            <!-- 2. Pre-Processing -->
+            <div class="section-title">Image Adjustments</div>
+            
+            <div class="control-group">
+                <div class="label-text">
+                    Exposure (曝光)
+                    <span id="expVal" class="val-display">1.0</span>
+                </div>
+                <input type="range" id="exposure" min="0" max="3" step="0.1" value="1.0">
+            </div>
+
+            <div class="control-group">
+                <div class="label-text">
+                    Contrast (對比)
+                    <span id="contVal" class="val-display">0</span>
+                </div>
+                <input type="range" id="contrast" min="-100" max="100" value="0">
+            </div>
+
+            <!-- 3. Effects -->
+            <div class="section-title" style="margin-top: 15px;">Effects</div>
+            
+            <div class="control-group">
+                <div class="label-text">
+                    Noise / Grain (噪點)
+                    <span id="noiseVal" class="val-display">0</span>
+                </div>
+                <input type="range" id="noise" min="0" max="150" value="0">
+                <div class="reset-link" onclick="resetEffects()">Reset Adjustments</div>
+            </div>
+
+            <!-- 4. Threshold -->
+            <div class="section-title" style="margin-top: 15px;">Threshold Logic</div>
+
+            <div class="control-group">
+                <div class="label-text">
+                    Threshold Cutoff
+                    <span id="threshVal" class="val-display">128</span>
+                </div>
+                <input type="range" id="threshold" min="0" max="255" value="128">
+            </div>
+
+            <!-- 5. Output Colors -->
+            <div class="section-title" style="margin-top: 15px;">Output Palette</div>
+            
+            <div class="control-group">
+                <div class="color-row">
+                    <div>
+                        <span class="label-text" style="margin-bottom:5px;">Highlight</span>
+                        <input type="color" id="lightColor" value="#ff2200">
+                    </div>
+                    <div>
+                        <span class="label-text" style="margin-bottom:5px;">Shadow</span>
+                        <input type="color" id="darkColor" value="#000000">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Download -->
+            <button class="btn-main" id="downloadBtn">Export Image</button>
+            
+            <div style="margin-top: 30px; font-size: 10px; color: #aaa;">
+                Render Engine: Canvas 2D<br>
+                Processing: Client-side (Local)<br>
+            </div>
+        </div>
+
+        <!-- Preview Area (Right) -->
+        <div class="preview-area">
+            <div class="bracket tl"></div>
+            <div class="bracket tr"></div>
+            <div class="bracket bl"></div>
+            <div class="bracket br"></div>
+
+            <div class="viewport" id="viewport">
+                <div class="empty-state">
+                    Waiting for Source<br>
+                    <span style="font-size:10px; color:#ccc; display:block; margin-top:10px;">Upload an image to begin</span>
+                </div>
+            </div>
+
+            <div class="preview-controls">
+                <span id="imgInfo">Ready</span>
+                
+                <div class="zoom-controls">
+                    <div class="zoom-btn" id="zoomOut">-</div>
+                    <span id="zoomDisplay" style="min-width:40px; text-align:center;">100%</span>
+                    <div class="zoom-btn" id="zoomIn">+</div>
+                    <div class="zoom-btn" id="zoomReset" title="Reset View">R</div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // DOM Elements
+        const imageUpload = document.getElementById('imageUpload');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const viewport = document.getElementById('viewport');
+        const imgInfo = document.getElementById('imgInfo');
+
+        // Inputs & Displays
+        const thresholdInput = document.getElementById('threshold');
+        const threshVal = document.getElementById('threshVal');
+        
+        const exposureInput = document.getElementById('exposure');
+        const expVal = document.getElementById('expVal');
+        
+        const contrastInput = document.getElementById('contrast');
+        const contVal = document.getElementById('contVal');
+        
+        const noiseInput = document.getElementById('noise');
+        const noiseVal = document.getElementById('noiseVal');
+        
+        const lightColorInput = document.getElementById('lightColor');
+        const darkColorInput = document.getElementById('darkColor');
+
+        // Zoom Controls
+        const zoomInBtn = document.getElementById('zoomIn');
+        const zoomOutBtn = document.getElementById('zoomOut');
+        const zoomResetBtn = document.getElementById('zoomReset');
+        const zoomDisplay = document.getElementById('zoomDisplay');
+
+        // Variables
+        let canvas;
+        let ctx;
+        let originalImage = null;
+        let currentScale = 1;
+
+        // --- Core Functions ---
+
+        function initCanvas() {
+            viewport.innerHTML = '';
+            canvas = document.createElement('canvas');
+            viewport.appendChild(canvas);
+            ctx = canvas.getContext('2d');
+            currentScale = 1;
+            updateZoomUI();
+        }
+
+        function updateZoomUI() {
+            if (!canvas) return;
+            canvas.style.transform = `scale(${currentScale})`;
+            canvas.style.transformOrigin = 'center center';
+            zoomDisplay.textContent = `${Math.round(currentScale * 100)}%`;
+        }
+
+        function hexToRgb(hex) {
+            const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+            return result ? {
+                r: parseInt(result[1], 16),
+                g: parseInt(result[2], 16),
+                b: parseInt(result[3], 16)
+            } : null;
+        }
+
+        // Clamp value between 0 and 255
+        function clamp(val) {
+            return Math.max(0, Math.min(255, val));
+        }
+
+        // --- Main Effect Logic ---
+        function applyEffect() {
+            if (!ctx || !originalImage) return;
+
+            // 1. Draw Original
+            ctx.drawImage(originalImage, 0, 0);
+
+            // 2. Get Data
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const data = imageData.data;
+            
+            // 3. Get User Settings
+            const threshold = parseInt(thresholdInput.value);
+            const exposure = parseFloat(exposureInput.value);
+            const contrast = parseInt(contrastInput.value);
+            const noise = parseInt(noiseInput.value);
+            const light = hexToRgb(lightColorInput.value);
+            const dark = hexToRgb(darkColorInput.value);
+
+            // Pre-calculate Contrast Factor
+            // Factor formula: (259 * (contrast + 255)) / (255 * (259 - contrast))
+            const contrastFactor = (259 * (contrast + 255)) / (255 * (259 - contrast));
+
+            // 4. Pixel Loop
+            for (let i = 0; i < data.length; i += 4) {
+                let r = data[i];
+                let g = data[i + 1];
+                let b = data[i + 2];
+
+                // A. Apply Noise (Add randomness before other processing)
+                if (noise > 0) {
+                    const randomNoise = (Math.random() - 0.5) * noise; 
+                    r += randomNoise;
+                    g += randomNoise;
+                    b += randomNoise;
+                }
+
+                // B. Apply Contrast
+                // Formula: factor * (color - 128) + 128
+                if (contrast !== 0) {
+                    r = contrastFactor * (r - 128) + 128;
+                    g = contrastFactor * (g - 128) + 128;
+                    b = contrastFactor * (b - 128) + 128;
+                }
+
+                // C. Apply Exposure (Multiply)
+                if (exposure !== 1.0) {
+                    r *= exposure;
+                    g *= exposure;
+                    b *= exposure;
+                }
+
+                // Clamp values before brightness calculation to be safe
+                r = clamp(r);
+                g = clamp(g);
+                b = clamp(b);
+
+                // D. Grayscale (Luminance)
+                const brightness = (0.299 * r + 0.587 * g + 0.114 * b);
+
+                // E. Threshold Check
+                if (brightness >= threshold) {
+                    data[i] = light.r;
+                    data[i + 1] = light.g;
+                    data[i + 2] = light.b;
+                } else {
+                    data[i] = dark.r;
+                    data[i + 1] = dark.g;
+                    data[i + 2] = dark.b;
+                }
+                // Alpha (data[i+3]) remains unchanged
+            }
+
+            // 5. Render
+            ctx.putImageData(imageData, 0, 0);
+        }
+
+        // --- Event Listeners ---
+
+        // Input Changes
+        function addInputListener(input, display) {
+            input.addEventListener('input', () => {
+                if(display) display.textContent = input.value;
+                if (originalImage) applyEffect();
+            });
+        }
+
+        addInputListener(thresholdInput, threshVal);
+        addInputListener(exposureInput, expVal);
+        addInputListener(contrastInput, contVal);
+        addInputListener(noiseInput, noiseVal);
+        addInputListener(lightColorInput, null);
+        addInputListener(darkColorInput, null);
+
+        // File Upload
+        imageUpload.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                originalImage = new Image();
+                originalImage.onload = function() {
+                    initCanvas();
+                    canvas.width = originalImage.width;
+                    canvas.height = originalImage.height;
+
+                    // Fit Zoom logic
+                    const vWidth = viewport.clientWidth - 80; 
+                    const vHeight = viewport.clientHeight - 80;
+                    const scaleW = vWidth / originalImage.width;
+                    const scaleH = vHeight / originalImage.height;
+                    
+                    let startScale = Math.min(scaleW, scaleH);
+                    if (startScale < 1) currentScale = startScale;
+                    else currentScale = 1;
+                    
+                    updateZoomUI();
+                    imgInfo.textContent = `${originalImage.width} x ${originalImage.height} px`;
+                    applyEffect();
+                };
+                originalImage.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // Zoom Listeners
+        zoomInBtn.addEventListener('click', () => { if(canvas) { currentScale += 0.1; updateZoomUI(); }});
+        zoomOutBtn.addEventListener('click', () => { if(canvas && currentScale > 0.1) { currentScale -= 0.1; updateZoomUI(); }});
+        zoomResetBtn.addEventListener('click', () => { if(canvas) { currentScale = 1; updateZoomUI(); }});
+
+        // Reset Effects Button
+        window.resetEffects = function() {
+            exposureInput.value = 1.0; expVal.textContent = "1.0";
+            contrastInput.value = 0; contVal.textContent = "0";
+            noiseInput.value = 0; noiseVal.textContent = "0";
+            if(originalImage) applyEffect();
+        }
+
+        // Download
+        downloadBtn.addEventListener('click', () => {
+            if (!canvas) return alert('No image loaded');
+            const link = document.createElement('a');
+            const timestamp = new Date().getTime();
+            link.download = `OU-Process_${timestamp}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        });
+
+    </script>
+</body>
+</html>

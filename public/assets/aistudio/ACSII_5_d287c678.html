@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>復古科技 ASCII/像素 產生器 v3</title>
+    <style>
+        /* --- 風格定義 --- */
+        :root {
+            --bg-color: #e0e0e0;
+            --panel-bg: #d0d0d0;
+            --text-color: #333;
+            --accent-yellow: #ffd700;
+            --accent-blue: #00a0e9;
+            --accent-green: #00c853;
+            --accent-pink: #ff007f;
+            --border-color: #777;
+            --deco-line: #555;
+        }
+
+        body {
+            font-family: 'Courier New', Courier, monospace;
+            margin: 0;
+            padding: 20px;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            height: 100vh;
+            box-sizing: border-box;
+            gap: 20px;
+            background-image: 
+                linear-gradient(var(--deco-line) 1px, transparent 1px),
+                linear-gradient(90deg, var(--deco-line) 1px, transparent 1px);
+            background-size: 100px 100px;
+            background-position: -1px -1px;
+            overflow: hidden;
+        }
+
+        /* --- 左側控制面板 --- */
+        .sidebar {
+            width: 420px;
+            background-color: var(--panel-bg);
+            padding: 20px;
+            overflow-y: auto;
+            border: 3px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            box-shadow: 8px 8px 0 rgba(0,0,0,0.2);
+            position: relative;
+        }
+
+        /* 裝飾：鉚釘 */
+        .sidebar::before, .sidebar::after {
+            content: '';
+            position: absolute;
+            width: 10px; height: 10px;
+            background: var(--border-color);
+            border-radius: 50%;
+            border: 2px solid #fff;
+            top: 10px;
+        }
+        .sidebar::before { left: 10px; }
+        .sidebar::after { right: 10px; }
+
+        h2 {
+            margin: 0; padding-bottom: 10px;
+            border-bottom: 3px dashed var(--border-color);
+            text-align: center;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+        }
+
+        .control-group {
+            display: flex; flex-direction: column; gap: 5px;
+            background: rgba(255,255,255,0.4);
+            padding: 8px;
+            border: 2px solid var(--border-color);
+        }
+
+        label { font-size: 0.85rem; display: flex; justify-content: space-between; font-weight: bold; }
+        
+        input[type="range"] { width: 100%; cursor: pointer; }
+        input[type="file"] { font-size: 0.8rem; }
+
+        /* --- 分頁切換 (Tabs) --- */
+        .mode-tabs {
+            display: flex;
+            gap: 5px;
+            margin-top: 5px;
+            border-bottom: 3px solid var(--border-color);
+            padding-bottom: 0;
+        }
+        .tab-btn {
+            flex: 1;
+            padding: 10px;
+            border: 2px solid var(--border-color);
+            border-bottom: none;
+            background: #bbb;
+            cursor: pointer;
+            font-weight: bold;
+            font-family: inherit;
+            position: relative;
+            top: 3px; /* 為了蓋住底線 */
+            transition: top 0.2s;
+            border-radius: 5px 5px 0 0;
+        }
+        .tab-btn.active {
+            background: var(--panel-bg);
+            background: #fff;
+            top: 3px;
+            border-bottom: 3px solid #fff; /* 遮蓋線 */
+            color: var(--accent-blue);
+        }
+
+        /* --- 5x5 像素編輯器 --- */
+        .pixel-editor-area {
+            display: none; /* 預設隱藏 */
+            background: #fff;
+            padding: 10px;
+            border: 2px solid var(--border-color);
+            margin-bottom: 10px;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+        }
+        .pixel-editor-area.show { display: flex; }
+
+        .pixel-grid {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 2px;
+            background: #ccc;
+            padding: 2px;
+            border: 2px solid var(--text-color);
+            width: 150px; height: 150px;
+        }
+        .pixel-cell {
+            background: #eee;
+            cursor: pointer;
+            transition: background 0.1s;
+        }
+        .pixel-cell.active { background: var(--text-color); }
+
+        .layer-selector {
+            display: flex; gap: 5px; flex-wrap: wrap; justify-content: center;
+        }
+        .layer-sel-btn {
+            width: 30px; height: 30px;
+            border: 2px solid var(--border-color);
+            background: #ddd;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        .layer-sel-btn.active {
+            background: var(--accent-yellow);
+            border-color: var(--text-color);
+            transform: scale(1.1);
+        }
+
+        /* --- 分層設定列表 --- */
+        .layers-container {
+            display: flex; flex-direction: column; gap: 8px;
+            max-height: 300px; overflow-y: auto;
+        }
+
+        .layer-header-row {
+            display: grid;
+            /* 調整 Grid 以適應不同模式 */
+            grid-template-columns: 30px 1fr 35px 25px 35px 25px; 
+            gap: 5px;
+            font-size: 0.75rem; text-align: center; font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .layer-row {
+            display: grid;
+            grid-template-columns: 30px 1fr 35px 25px 35px 25px; 
+            gap: 5px;
+            align-items: center;
+            background: #fff;
+            padding: 5px;
+            border: 2px solid var(--border-color);
+            box-shadow: 2px 2px 0 rgba(0,0,0,0.1);
+        }
+        /* 選中編輯中的層級 (僅在像素模式下顯示高亮) */
+        .layer-row.editing {
+            border-color: var(--accent-yellow);
+            background: #fffde7;
+        }
+
+        input[type="text"] {
+            width: 100%; background: #f0f0f0; border: 1px solid #999;
+            text-align: center; font-family: inherit; font-weight: bold;
+        }
+        
+        /* 顏色與按鈕 */
+        input[type="color"] { width: 100%; height: 25px; border: 1px solid #999; cursor: pointer; padding:0; }
+        .btn-mini {
+            background: #eee; border: 1px solid #999; cursor: pointer; height: 25px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .btn-mini:hover { background: #ddd; }
+
+        /* 全局隨機按鈕 */
+        .global-random-btns { display: flex; gap: 5px; margin-bottom: 10px; }
+        .btn-global {
+            flex: 1; padding: 6px; border: 2px solid var(--border-color);
+            font-weight: bold; cursor: pointer; font-size: 0.8rem;
+            box-shadow: 2px 2px 0 rgba(0,0,0,0.2);
+        }
+        .btn-rnd-text { background: var(--accent-yellow); }
+        .btn-rnd-bg { background: var(--accent-pink); color: white; }
+
+        /* --- 右側預覽區 --- */
+        .main-area {
+            flex: 1;
+            background-color: #ccc;
+            padding: 20px;
+            border: 3px solid var(--border-color);
+            box-shadow: 8px 8px 0 rgba(0,0,0,0.2);
+            position: relative;
+            overflow: hidden; /* 防止放大時溢出 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            /* 網格背景 */
+            background-image: linear-gradient(#bbb 1px, transparent 1px), linear-gradient(90deg, #bbb 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+
+        .canvas-wrapper {
+            transition: transform 0.2s ease;
+            transform-origin: center center;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            background: #000;
+        }
+
+        canvas { display: block; image-rendering: pixelated; }
+
+        /* 縮放控制按鈕 */
+        .zoom-controls {
+            position: absolute;
+            bottom: 20px; right: 20px;
+            display: flex; gap: 10px;
+            background: var(--panel-bg);
+            padding: 5px;
+            border: 2px solid var(--border-color);
+            box-shadow: 4px 4px 0 rgba(0,0,0,0.2);
+            z-index: 10;
+        }
+        .zoom-btn {
+            width: 35px; height: 35px;
+            font-size: 1.2rem; font-weight: bold;
+            border: 2px solid var(--text-color);
+            background: #fff; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .zoom-btn:hover { background: var(--accent-blue); color: white; }
+        .zoom-display {
+            display: flex; align-items: center; justify-content: center;
+            width: 50px; font-weight: bold; font-size: 0.9rem;
+        }
+
+        .btn-download {
+            background-color: var(--accent-green);
+            color: #fff; border: 3px solid var(--text-color);
+            padding: 12px; font-weight: bold; cursor: pointer;
+            text-transform: uppercase; margin-top: auto;
+            box-shadow: 4px 4px 0 rgba(0,0,0,0.2);
+        }
+        .btn-download:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 rgba(0,0,0,0.2); }
+
+        .empty-state {
+            position: absolute; color: #555; pointer-events: none;
+            text-align: center; font-weight: bold;
+            background: rgba(255,255,255,0.8); padding: 20px;
+            border: 3px solid var(--accent-red); transform: rotate(-2deg);
+        }
+    </style>
+</head>
+<body>
+
+    <div class="sidebar">
+        <h2>:: V3.0 Generator ::</h2>
+
+        <div class="mode-tabs">
+            <button class="tab-btn active" id="tabChar" onclick="switchMode('char')">🅰️ 文字模式</button>
+            <button class="tab-btn" id="tabPixel" onclick="switchMode('pixel')">👾 像素模式</button>
+        </div>
+
+        <div class="pixel-editor-area" id="pixelEditor">
+            <div style="font-size:0.8rem; font-weight:bold;">✏️ 繪製像素圖樣 (編輯中: <span id="currentEditLayer">1</span>)</div>
+            <div class="pixel-grid" id="pixelGrid">
+                </div>
+            <div style="font-size:0.7rem;">選擇要編輯的層級圖案：</div>
+            <div class="layer-selector" id="layerSelectorBtns">
+                </div>
+            <div style="font-size:0.7rem; color:#666;">* 左鍵繪製/取消，圖案即時應用</div>
+        </div>
+
+        <div class="control-group">
+            <label>📂 上傳圖片</label>
+            <input type="file" id="imageInput" accept="image/*">
+        </div>
+
+        <div class="control-group">
+            <label>📐 單位大小 <span id="val-size">8</span>px</label>
+            <input type="range" id="unitSize" min="4" max="40" value="8">
+        </div>
+
+        <div class="control-group">
+            <label>🌗 對比度 <span id="val-contrast">0</span></label>
+            <input type="range" id="contrast" min="-100" max="100" value="0">
+        </div>
+
+        <div class="control-group">
+            <label>📶 層級數量 <span id="val-levels">8</span></label>
+            <input type="range" id="levelCount" min="2" max="8" value="8">
+        </div>
+
+        <div style="border: 2px solid var(--border-color); padding: 10px; background: rgba(255,255,255,0.5);">
+            <div class="global-random-btns">
+                <button class="btn-global btn-rnd-text" id="btnRndAllText">🎲 隨機所有前景色</button>
+                <button class="btn-global btn-rnd-bg" id="btnRndAllBg">🎨 隨機所有背景色</button>
+            </div>
+
+            <div class="layer-header-row">
+                <div>#</div>
+                <div id="colHeaderContent">內容</div>
+                <div>前景色</div>
+                <div></div>
+                <div>背景色</div>
+                <div></div>
+            </div>
+
+            <div id="layersContainer" class="layers-container">
+                </div>
+        </div>
+
+        <button class="btn-download" id="downloadBtn">🔌 下載 PNG</button>
+    </div>
+
+    <div class="main-area">
+        <div class="empty-state" id="emptyState">
+            ◀ 請插入圖片卡帶<br>START GAME
+        </div>
+        
+        <div class="canvas-wrapper" id="canvasWrapper">
+            <canvas id="outputCanvas"></canvas>
+        </div>
+
+        <div class="zoom-controls">
+            <button class="zoom-btn" id="btnZoomOut">-</button>
+            <div class="zoom-display" id="zoomDisplay">100%</div>
+            <button class="zoom-btn" id="btnZoomIn">+</button>
+        </div>
+    </div>
+
+    <script>
+        // --- DOM Elements ---
+        const canvas = document.getElementById('outputCanvas');
+        const ctx = canvas.getContext('2d');
+        const canvasWrapper = document.getElementById('canvasWrapper');
+        const imageInput = document.getElementById('imageInput');
+        const unitSizeInput = document.getElementById('unitSize');
+        const contrastInput = document.getElementById('contrast');
+        const levelCountInput = document.getElementById('levelCount');
+        const layersContainer = document.getElementById('layersContainer');
+        
+        // Mode UI
+        const tabChar = document.getElementById('tabChar');
+        const tabPixel = document.getElementById('tabPixel');
+        const pixelEditor = document.getElementById('pixelEditor');
+        const colHeaderContent = document.getElementById('colHeaderContent');
+        const pixelGrid = document.getElementById('pixelGrid');
+        const layerSelectorBtns = document.getElementById('layerSelectorBtns');
+        const currentEditLayerSpan = document.getElementById('currentEditLayer');
+
+        // Zoom UI
+        const btnZoomIn = document.getElementById('btnZoomIn');
+        const btnZoomOut = document.getElementById('btnZoomOut');
+        const zoomDisplay = document.getElementById('zoomDisplay');
+
+        // --- State ---
+        let sourceImage = null;
+        let currentMode = 'char'; // 'char' or 'pixel'
+        let editingLayerIndex = 0; // 0-7 (Pixel Editor 當前編輯哪一層)
+        let zoomLevel = 1.0;
+
+        // Configuration Data
+        let layerConfig = [];
+        
+        // 預設字符
+        const defaultChars = ['@', '%', '#', '*', '+', '=', '-', '.'];
+        // 預設顏色
+        const defaultColors = [
+            { text: '#FF007F', bg: '#1A1A1A' },
+            { text: '#00A0E9', bg: '#2D2D2D' },
+            { text: '#00C853', bg: '#404040' },
+            { text: '#FFD700', bg: '#555555' },
+            { text: '#FFFFFF', bg: '#888888' },
+            { text: '#333333', bg: '#AAAAAA' },
+            { text: '#1A1A1A', bg: '#CCCCCC' },
+            { text: '#000000', bg: '#E0E0E0' }
+        ];
+        
+        // 預設 5x5 圖案 (0=bg, 1=fg)
+        // 簡單生成一些預設圖案：全滿、棋盤、十字、點等
+        function createDefaultPatterns() {
+            const patterns = [];
+            // Layer 1: Solid (全滿)
+            patterns.push(Array(25).fill(1));
+            // Layer 2: Checker (棋盤)
+            patterns.push(Array(25).fill(0).map((_,i)=>i%2));
+            // Layer 3: Border (邊框)
+            patterns.push(Array(25).fill(0).map((_,i)=>{
+                const r = Math.floor(i/5), c = i%5;
+                return (r===0||r===4||c===0||c===4) ? 1 : 0;
+            }));
+            // Layer 4: Plus (十字)
+            patterns.push(Array(25).fill(0).map((_,i)=> (i%5===2 || Math.floor(i/5)===2) ? 1:0));
+            // Layer 5: X shape
+            patterns.push(Array(25).fill(0).map((_,i)=> {
+                const r = Math.floor(i/5), c = i%5;
+                return (r===c || r+c===4) ? 1:0;
+            }));
+            // Layer 6: 3 Dots
+            patterns.push(Array(25).fill(0).map((_,i)=> (i===6||i===8||i===12||i===16||i===18)?1:0));
+            // Layer 7: Small dot
+            patterns.push(Array(25).fill(0).map((_,i)=> (i===12)?1:0));
+            // Layer 8: Empty (全空)
+            patterns.push(Array(25).fill(0)); 
+            return patterns;
+        }
+
+        // 初始化
+        function initConfig() {
+            const patterns = createDefaultPatterns();
+            layerConfig = [];
+            for(let i=0; i<8; i++) {
+                layerConfig.push({
+                    char: defaultChars[i],
+                    textColor: defaultColors[i].text,
+                    bgColor: defaultColors[i].bg,
+                    pattern: patterns[i] // Array(25) of 0/1
+                });
+            }
+            initPixelGridUI();
+            initLayerSelectorUI();
+            renderLayerInputs();
+        }
+
+        function getRandomHexColor() {
+            const hex = Math.floor(Math.random() * 16777215).toString(16);
+            return '#' + hex.padStart(6, '0');
+        }
+
+        // --- Mode Switching ---
+        window.switchMode = function(mode) {
+            currentMode = mode;
+            if (mode === 'char') {
+                tabChar.classList.add('active');
+                tabPixel.classList.remove('active');
+                pixelEditor.classList.remove('show');
+                colHeaderContent.textContent = "文字";
+            } else {
+                tabChar.classList.remove('active');
+                tabPixel.classList.add('active');
+                pixelEditor.classList.add('show');
+                colHeaderContent.textContent = "像素";
+            }
+            renderLayerInputs(); // 重新渲染列表 (因為 input 類型不同)
+            updateLayerSelectorHighlight();
+            processImage();
+        };
+
+        // --- Pixel Editor UI ---
+        function initPixelGridUI() {
+            pixelGrid.innerHTML = '';
+            for(let i=0; i<25; i++) {
+                const cell = document.createElement('div');
+                cell.className = 'pixel-cell';
+                cell.dataset.index = i;
+                cell.addEventListener('mousedown', () => togglePixel(i));
+                pixelGrid.appendChild(cell);
+            }
+        }
+
+        function initLayerSelectorUI() {
+            layerSelectorBtns.innerHTML = '';
+            for(let i=0; i<8; i++) {
+                const btn = document.createElement('div');
+                btn.className = 'layer-sel-btn';
+                btn.textContent = i + 1;
+                btn.onclick = () => {
+                    editingLayerIndex = i;
+                    updatePixelEditorView();
+                    updateLayerSelectorHighlight();
+                    renderLayerInputs(); // 更新列表高亮
+                };
+                layerSelectorBtns.appendChild(btn);
+            }
+        }
+
+        function togglePixel(index) {
+            // 切換當前編輯層級的該像素
+            const val = layerConfig[editingLayerIndex].pattern[index];
+            layerConfig[editingLayerIndex].pattern[index] = val ? 0 : 1;
+            updatePixelEditorView(); // 更新格子視覺
+            processImage(); // 即時更新畫布
+        }
+
+        function updatePixelEditorView() {
+            currentEditLayerSpan.textContent = editingLayerIndex + 1;
+            const currentPattern = layerConfig[editingLayerIndex].pattern;
+            const cells = pixelGrid.children;
+            const color = layerConfig[editingLayerIndex].textColor; // 使用該層的文字色作為顯示色
+
+            for(let i=0; i<25; i++) {
+                if (currentPattern[i] === 1) {
+                    cells[i].style.backgroundColor = '#333'; // 編輯器固定深色顯示，比較清楚
+                    cells[i].classList.add('active');
+                } else {
+                    cells[i].style.backgroundColor = '#eee';
+                    cells[i].classList.remove('active');
+                }
+            }
+        }
+
+        function updateLayerSelectorHighlight() {
+            const btns = layerSelectorBtns.children;
+            for(let i=0; i<8; i++) {
+                if(i === editingLayerIndex) btns[i].classList.add('active');
+                else btns[i].classList.remove('active');
+            }
+        }
+
+        // --- Layer Inputs Rendering ---
+        function renderLayerInputs() {
+            layersContainer.innerHTML = '';
+            const count = parseInt(levelCountInput.value);
+            
+            for (let i = 0; i < count; i++) {
+                const layer = layerConfig[i];
+                const div = document.createElement('div');
+                div.className = 'layer-row';
+                if (currentMode === 'pixel' && i === editingLayerIndex) {
+                    div.classList.add('editing');
+                }
+                
+                // 根據模式決定第二欄顯示什麼
+                let contentInput = '';
+                if (currentMode === 'char') {
+                    contentInput = `<input type="text" maxlength="1" value="${layer.char}" data-idx="${i}" class="input-char">`;
+                } else {
+                    // 像素模式：顯示一個 "編輯" 按鈕 或者 簡單文字
+                    // 為了 UI 一致性，這裡顯示一個提示文字，點擊可以切換編輯層
+                    contentInput = `<button class="btn-mini" onclick="setEditingLayer(${i})" style="font-size:0.7rem; width:100%">${i===editingLayerIndex?'編輯中':'選取'}</button>`;
+                }
+
+                div.innerHTML = `
+                    <div class="layer-label">${i+1}</div>
+                    ${contentInput}
+                    
+                    <input type="color" value="${layer.textColor}" data-idx="${i}" class="input-text-color">
+                    <button class="btn-mini btn-rnd-text" data-idx="${i}">🎲</button>
+                    
+                    <input type="color" value="${layer.bgColor}" data-idx="${i}" class="input-bg-color">
+                    <button class="btn-mini btn-rnd-bg" data-idx="${i}">🎲</button>
+                `;
+                layersContainer.appendChild(div);
+            }
+            bindInputEvents();
+        }
+
+        window.setEditingLayer = function(idx) {
+            editingLayerIndex = idx;
+            updatePixelEditorView();
+            updateLayerSelectorHighlight();
+            renderLayerInputs();
+        }
+
+        function bindInputEvents() {
+            // 文字輸入 (Char mode)
+            document.querySelectorAll('.input-char').forEach(el => {
+                el.addEventListener('input', (e) => {
+                    layerConfig[e.target.dataset.idx].char = e.target.value;
+                    processImage();
+                });
+            });
+            // 顏色
+            document.querySelectorAll('.input-text-color').forEach(el => {
+                el.addEventListener('input', (e) => {
+                    layerConfig[e.target.dataset.idx].textColor = e.target.value;
+                    if(currentMode === 'pixel' && e.target.dataset.idx == editingLayerIndex) updatePixelEditorView();
+                    processImage();
+                });
+            });
+            document.querySelectorAll('.input-bg-color').forEach(el => {
+                el.addEventListener('input', (e) => {
+                    layerConfig[e.target.dataset.idx].bgColor = e.target.value;
+                    processImage();
+                });
+            });
+            // 單行隨機
+            document.querySelectorAll('.btn-rnd-text').forEach(el => {
+                el.addEventListener('click', (e) => {
+                    const idx = e.currentTarget.dataset.idx;
+                    const c = getRandomHexColor();
+                    layerConfig[idx].textColor = c;
+                    document.querySelector(`.input-text-color[data-idx="${idx}"]`).value = c;
+                    processImage();
+                });
+            });
+            document.querySelectorAll('.btn-rnd-bg').forEach(el => {
+                el.addEventListener('click', (e) => {
+                    const idx = e.currentTarget.dataset.idx;
+                    const c = getRandomHexColor();
+                    layerConfig[idx].bgColor = c;
+                    document.querySelector(`.input-bg-color[data-idx="${idx}"]`).value = c;
+                    processImage();
+                });
+            });
+        }
+
+        // --- Global Random Buttons ---
+        document.getElementById('btnRndAllText').addEventListener('click', () => {
+            const count = parseInt(levelCountInput.value);
+            for(let i=0; i<count; i++) {
+                layerConfig[i].textColor = getRandomHexColor();
+            }
+            renderLayerInputs(); // Refresh Color Inputs
+            processImage();
+        });
+        document.getElementById('btnRndAllBg').addEventListener('click', () => {
+            const count = parseInt(levelCountInput.value);
+            for(let i=0; i<count; i++) {
+                layerConfig[i].bgColor = getRandomHexColor();
+            }
+            renderLayerInputs();
+            processImage();
+        });
+
+        // --- Main Inputs ---
+        imageInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = () => {
+                    sourceImage = img;
+                    document.getElementById('emptyState').style.display = 'none';
+                    processImage();
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        [unitSizeInput, contrastInput].forEach(el => {
+            el.addEventListener('input', () => {
+                document.getElementById('val-size').textContent = unitSizeInput.value;
+                document.getElementById('val-contrast').textContent = contrastInput.value;
+                processImage();
+            });
+        });
+
+        levelCountInput.addEventListener('input', () => {
+            document.getElementById('val-levels').textContent = levelCountInput.value;
+            renderLayerInputs();
+            processImage();
+        });
+
+        // --- Zoom Controls ---
+        function updateZoom() {
+            canvasWrapper.style.transform = `scale(${zoomLevel})`;
+            zoomDisplay.textContent = Math.round(zoomLevel * 100) + '%';
+        }
+        btnZoomIn.addEventListener('click', () => {
+            zoomLevel += 0.2;
+            if(zoomLevel > 5.0) zoomLevel = 5.0;
+            updateZoom();
+        });
+        btnZoomOut.addEventListener('click', () => {
+            zoomLevel -= 0.2;
+            if(zoomLevel < 0.2) zoomLevel = 0.2;
+            updateZoom();
+        });
+
+
+        // --- Image Processing (The Core) ---
+        function processImage() {
+            if (!sourceImage) return;
+
+            const unitSize = parseInt(unitSizeInput.value);
+            const contrast = parseInt(contrastInput.value);
+            const levels = parseInt(levelCountInput.value);
+
+            const w = sourceImage.width;
+            const h = sourceImage.height;
+            const cols = Math.floor(w / unitSize);
+            const rows = Math.floor(h / unitSize);
+            
+            canvas.width = cols * unitSize;
+            canvas.height = rows * unitSize;
+
+            const hiddenCanvas = document.createElement('canvas');
+            hiddenCanvas.width = cols;
+            hiddenCanvas.height = rows;
+            const hiddenCtx = hiddenCanvas.getContext('2d');
+            hiddenCtx.drawImage(sourceImage, 0, 0, cols, rows);
+            const imgData = hiddenCtx.getImageData(0, 0, cols, rows);
+            const pixels = imgData.data;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 如果是 Pixel 模式，預先生成 8 個 Pattern 的 Canvas 緩存
+            // 這樣在迴圈中就不需要重複畫 25 個矩形，效能大幅提升
+            const patternCache = [];
+            if (currentMode === 'pixel') {
+                for(let i=0; i<levels; i++) {
+                    const pCanvas = document.createElement('canvas');
+                    pCanvas.width = unitSize;
+                    pCanvas.height = unitSize;
+                    const pCtx = pCanvas.getContext('2d');
+                    
+                    // 1. 填背景
+                    pCtx.fillStyle = layerConfig[i].bgColor;
+                    pCtx.fillRect(0,0, unitSize, unitSize);
+                    
+                    // 2. 填前景 (根據 5x5 pattern)
+                    pCtx.fillStyle = layerConfig[i].textColor;
+                    const pat = layerConfig[i].pattern;
+                    const subSize = unitSize / 5;
+                    
+                    for(let p=0; p<25; p++) {
+                        if(pat[p] === 1) {
+                            const r = Math.floor(p/5);
+                            const c = p%5;
+                            // 稍微取整以避免亞像素模糊
+                            pCtx.fillRect(c*subSize, r*subSize, subSize+0.5, subSize+0.5); 
+                        }
+                    }
+                    patternCache.push(pCanvas);
+                }
+            } else {
+                // Char 模式設定
+                ctx.font = `bold ${unitSize}px "Courier New", monospace`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+            }
+
+            const factor = (259 * (contrast + 255)) / (255 * (259 - contrast));
+
+            for (let y = 0; y < rows; y++) {
+                for (let x = 0; x < cols; x++) {
+                    const idx = (y * cols + x) * 4;
+                    let r = pixels[idx];
+                    let g = pixels[idx+1];
+                    let b = pixels[idx+2];
+
+                    r = factor * (r - 128) + 128;
+                    g = factor * (g - 128) + 128;
+                    b = factor * (b - 128) + 128;
+
+                    let gray = 0.299 * r + 0.587 * g + 0.114 * b;
+                    gray = Math.max(0, Math.min(255, gray));
+
+                    let levelIndex = Math.floor((gray / 256) * levels);
+                    if (levelIndex >= levels) levelIndex = levels - 1;
+
+                    const posX = x * unitSize;
+                    const posY = y * unitSize;
+
+                    if (currentMode === 'pixel') {
+                        // 使用緩存的 Pattern 繪製
+                        ctx.drawImage(patternCache[levelIndex], posX, posY);
+                    } else {
+                        // 文字模式
+                        const config = layerConfig[levelIndex];
+                        ctx.fillStyle = config.bgColor;
+                        ctx.fillRect(posX, posY, unitSize, unitSize);
+                        ctx.fillStyle = config.textColor;
+                        ctx.fillText(config.char, posX + unitSize/2, posY + unitSize/2 + unitSize*0.05);
+                    }
+                }
+            }
+        }
+
+        document.getElementById('downloadBtn').addEventListener('click', () => {
+            if (!sourceImage) return alert('請先插入圖片卡帶！');
+            const link = document.createElement('a');
+            link.download = `pixel-art-${Date.now()}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        });
+
+        // Start
+        initConfig();
+        updatePixelEditorView();
+    </script>
+</body>
+</html>

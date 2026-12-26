@@ -1,0 +1,6 @@
+{
+  "name": "TAU-ASCII Camera",
+  "description": "Real-time WebGL2 ASCII camera studio inspired by Marathon graphic realism with Sobel directional edges, neon-industrial palettes, toggleable poster frames, photo/video import, and short video export.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

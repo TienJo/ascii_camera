@@ -1,0 +1,15 @@
+{
+  "appId": "app.ouascii.camera",
+  "appName": "OU ASCII Camera",
+  "webDir": "dist",
+  "backgroundColor": "#0A0A0C",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0A0A0C",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}
