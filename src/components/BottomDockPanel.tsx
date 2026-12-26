@@ -23,6 +23,13 @@ import {
   JitterSettings,
   JitterStyle,
   LayerConfig,
+  LayeredStrokesSettings,
+  PbnFontFamily,
+  PbnLayerOverride,
+  PbnSettings,
+  PcbLayerConfig,
+  PcbSettings,
+  StrokeLayerConfig,
   ThresholdSettings,
 } from '../types/camera';
 
@@ -61,6 +68,24 @@ interface BottomDockPanelProps {
     value: JitterSettings[K]
   ) => void;
   onSwapJitterColors: () => void;
+  onUpdateStrokes: <K extends keyof LayeredStrokesSettings>(
+    key: K,
+    value: LayeredStrokesSettings[K]
+  ) => void;
+  onUpdateStrokeLayer: (index: number, patch: Partial<StrokeLayerConfig>) => void;
+  onResetStrokeLayers: (count: number) => void;
+  onRandomizeStrokeColors: () => void;
+  onUpdatePcb: <K extends keyof PcbSettings>(
+    key: K,
+    value: PcbSettings[K]
+  ) => void;
+  onUpdatePcbLayer: (index: number, patch: Partial<PcbLayerConfig>) => void;
+  onChangePcbLayerCount: (count: number) => void;
+  onUpdatePbn: <K extends keyof PbnSettings>(
+    key: K,
+    value: PbnSettings[K]
+  ) => void;
+  onUpdatePbnLayerOverride: (index: number, patch: Partial<PbnLayerOverride>) => void;
   onSelectPreset: (preset: FilterPreset) => void;
   onUpdateFrame: <K extends keyof FrameSettings>(
     key: K,
@@ -115,6 +140,13 @@ const JITTER_STYLES: {id: JitterStyle; label: string}[] = [
   {id: 'cross', label: '十字準星'},
 ];
 
+const PBN_FONTS: {id: PbnFontFamily; label: string}[] = [
+  {id: 'Helvetica, Arial, sans-serif', label: 'Helvetica / Arial'},
+  {id: "'Courier New', monospace", label: 'Courier 等寬'},
+  {id: 'Impact, sans-serif', label: 'Impact 粗體'},
+  {id: 'cursive', label: '手寫體'},
+];
+
 export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
   section,
   activePresetId,
@@ -136,6 +168,15 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
   onExportSequence,
   onUpdateJitter,
   onSwapJitterColors,
+  onUpdateStrokes,
+  onUpdateStrokeLayer,
+  onResetStrokeLayers,
+  onRandomizeStrokeColors,
+  onUpdatePcb,
+  onUpdatePcbLayer,
+  onChangePcbLayerCount,
+  onUpdatePbn,
+  onUpdatePbnLayerOverride,
   onSelectPreset,
   onUpdateFrame,
   onSavePreset,
@@ -720,6 +761,353 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                 step={0.02}
                 onChange={(v) => onUpdateJitter('dithering', v)}
               />
+            </div>
+          </div>
+        )}
+
+        {/* === LAYERED STROKES PARAMS === */}
+        {section === 'params' && filterSettings.mode === 'strokes' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="grid flex-1 grid-cols-2 gap-x-5 gap-y-2 min-w-[220px]">
+                <CompactSlider
+                  label="分層數量"
+                  value={filterSettings.strokes.layerCount}
+                  displayValue={`${filterSettings.strokes.layerCount} 層`}
+                  min={1}
+                  max={10}
+                  step={1}
+                  onChange={(v) => onResetStrokeLayers(Math.round(v))}
+                />
+                <CompactSlider
+                  label="線條寬度"
+                  value={filterSettings.strokes.lineWidth}
+                  displayValue={`${Math.round(filterSettings.strokes.lineWidth)}px`}
+                  min={1}
+                  max={8}
+                  step={1}
+                  onChange={(v) => onUpdateStrokes('lineWidth', Math.round(v))}
+                />
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onRandomizeStrokeColors}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-[#2E2E3A] bg-[#17171E] px-2.5 text-[11px] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap"
+                >
+                  <Dices className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>隨機配色</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onResetStrokeLayers(filterSettings.strokes.layerCount)
+                  }
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-[#2E2E3A] bg-[#17171E] px-2.5 text-[11px] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>重設</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-[#22222A] pt-2.5">
+              {filterSettings.strokes.layers
+                .slice(0, filterSettings.strokes.layerCount)
+                .map((layer, idx) => (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-[52px_1fr_auto_auto] items-center gap-2.5 rounded-md border border-[#24242E] bg-[#141419] px-2.5 py-1.5"
+                  >
+                    <span className="font-mono-tabular text-[11px] text-[#C8C8D2]">
+                      L{idx + 1} · {Math.round(layer.threshold)}
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={255}
+                      step={1}
+                      value={layer.threshold}
+                      onChange={(e) =>
+                        onUpdateStrokeLayer(idx, {
+                          threshold: parseInt(e.target.value, 10),
+                        })
+                      }
+                      aria-label={`圖層 ${idx + 1} 亮度閾值`}
+                      className="studio-slider"
+                    />
+                    <label className="flex items-center gap-1 text-[10px] text-[#9898A4]">
+                      <span>填</span>
+                      <input
+                        type="color"
+                        value={layer.fill}
+                        onChange={(e) =>
+                          onUpdateStrokeLayer(idx, {fill: e.target.value})
+                        }
+                        className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-[10px] text-[#9898A4]">
+                      <span>線</span>
+                      <input
+                        type="color"
+                        value={layer.stroke}
+                        onChange={(e) =>
+                          onUpdateStrokeLayer(idx, {stroke: e.target.value})
+                        }
+                        className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                      />
+                    </label>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {/* === PCB STUDIO PARAMS === */}
+        {section === 'params' && filterSettings.mode === 'pcb' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-end gap-4">
+              <div className="grid flex-1 grid-cols-2 gap-x-5 gap-y-2 min-w-[200px]">
+                <CompactSlider
+                  label="網格大小 Grid"
+                  value={filterSettings.pcb.unitSize}
+                  displayValue={`${Math.round(filterSettings.pcb.unitSize)}px`}
+                  min={10}
+                  max={40}
+                  step={1}
+                  onChange={(v) => onUpdatePcb('unitSize', Math.round(v))}
+                />
+                <CompactSlider
+                  label="焊盤縮放 Pad"
+                  value={filterSettings.pcb.padScale}
+                  displayValue={filterSettings.pcb.padScale.toFixed(1)}
+                  min={0.5}
+                  max={2.0}
+                  step={0.1}
+                  onChange={(v) => onUpdatePcb('padScale', v)}
+                />
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <label className="flex items-center gap-1.5 text-[11px] text-[#C8C8D2]">
+                  <span>板色</span>
+                  <input
+                    type="color"
+                    value={filterSettings.pcb.boardColor}
+                    onChange={(e) => onUpdatePcb('boardColor', e.target.value)}
+                    className="h-7 w-8 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-[11px] text-[#C8C8D2]">
+                  <span>層數</span>
+                  <select
+                    value={filterSettings.pcb.layerCount}
+                    onChange={(e) =>
+                      onChangePcbLayerCount(parseInt(e.target.value, 10))
+                    }
+                    className="min-h-[30px] rounded-md border border-[#2E2E3A] bg-[#15151B] px-2 text-xs text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
+                  >
+                    {[2, 3, 4, 5, 6].map((n) => (
+                      <option key={n} value={n}>
+                        {n} 層
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 border-t border-[#22222A] pt-2.5 sm:grid-cols-2">
+              {filterSettings.pcb.layers
+                .slice(0, filterSettings.pcb.layerCount)
+                .map((layer, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-md border border-[#24242E] bg-[#141419] p-2 space-y-1"
+                    style={{borderLeftWidth: 3, borderLeftColor: layer.color}}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-tabular text-[11px] font-semibold text-[#F4F4F5]">
+                        L{idx + 1} · {Math.round(layer.threshold)}
+                      </span>
+                      <input
+                        type="color"
+                        value={layer.color}
+                        onChange={(e) =>
+                          onUpdatePcbLayer(idx, {color: e.target.value})
+                        }
+                        aria-label={`L${idx + 1} 線路顏色`}
+                        className="h-5 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <CompactSlider
+                        label="線寬"
+                        value={layer.width}
+                        displayValue={`${Math.round(layer.width)}`}
+                        min={1}
+                        max={15}
+                        step={1}
+                        onChange={(v) =>
+                          onUpdatePcbLayer(idx, {width: Math.round(v)})
+                        }
+                      />
+                      <CompactSlider
+                        label="閾值"
+                        value={layer.threshold}
+                        displayValue={`${Math.round(layer.threshold)}`}
+                        min={10}
+                        max={250}
+                        step={1}
+                        onChange={(v) =>
+                          onUpdatePcbLayer(idx, {threshold: Math.round(v)})
+                        }
+                      />
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {/* === PAINT BY NUMBERS PARAMS === */}
+        {section === 'params' && filterSettings.mode === 'pbn' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-x-4 gap-y-2">
+              <CompactSlider
+                label="色數 Colors"
+                value={Math.min(10, filterSettings.pbn.colors)}
+                displayValue={`${Math.min(10, filterSettings.pbn.colors)}`}
+                min={2}
+                max={10}
+                step={1}
+                onChange={(v) => onUpdatePbn('colors', Math.round(v))}
+              />
+              <CompactSlider
+                label="邊框粗細"
+                value={filterSettings.pbn.strokeWidth}
+                displayValue={`${Math.round(filterSettings.pbn.strokeWidth)}`}
+                min={0}
+                max={5}
+                step={1}
+                onChange={(v) => onUpdatePbn('strokeWidth', Math.round(v))}
+              />
+              <CompactSlider
+                label="文字大小"
+                value={filterSettings.pbn.textScale}
+                displayValue={`${filterSettings.pbn.textScale.toFixed(1)}×`}
+                min={0.5}
+                max={3.0}
+                step={0.1}
+                onChange={(v) => onUpdatePbn('textScale', v)}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#22222A] pt-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="flex items-center gap-1.5 text-[11px] text-[#C8C8D2]">
+                  <span>線色</span>
+                  <input
+                    type="color"
+                    value={filterSettings.pbn.strokeColor}
+                    onChange={(e) => onUpdatePbn('strokeColor', e.target.value)}
+                    className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-[11px] text-[#C8C8D2]">
+                  <span>字色</span>
+                  <input
+                    type="color"
+                    value={filterSettings.pbn.textColor}
+                    onChange={(e) => onUpdatePbn('textColor', e.target.value)}
+                    className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-[11px] text-[#C8C8D2]">
+                  <span>底色</span>
+                  <input
+                    type="color"
+                    value={filterSettings.pbn.bgColor}
+                    onChange={(e) => onUpdatePbn('bgColor', e.target.value)}
+                    className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                  />
+                </label>
+                <select
+                  value={filterSettings.pbn.font}
+                  onChange={(e) =>
+                    onUpdatePbn('font', e.target.value as PbnFontFamily)
+                  }
+                  aria-label="標籤字體"
+                  className="min-h-[30px] rounded-md border border-[#2E2E3A] bg-[#15151B] px-2 text-xs text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
+                >
+                  {PBN_FONTS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdatePbn('fillAll', !filterSettings.pbn.fillAll)
+                }
+                className={`min-h-[30px] rounded-md border px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  filterSettings.pbn.fillAll
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[#0A0A0C]'
+                    : 'border-[#2E2E3A] bg-[#17171E] text-[#D4D4DC]'
+                }`}
+              >
+                {filterSettings.pbn.fillAll ? '已填色' : '填滿色塊'}
+              </button>
+            </div>
+
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-[#22222A] pt-2">
+              {Array.from({length: Math.min(10, filterSettings.pbn.colors)}, (_, i) => {
+                const ov = filterSettings.pbn.layerOverrides[i];
+                const isFilled =
+                  ov?.fill !== undefined ? ov.fill : filterSettings.pbn.fillAll;
+                return (
+                  <div
+                    key={i}
+                    className="flex shrink-0 items-center gap-1 rounded-sm border border-[#262630] bg-[#141419] px-1.5 py-1"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isFilled}
+                      onChange={(e) =>
+                        onUpdatePbnLayerOverride(i, {fill: e.target.checked})
+                      }
+                      aria-label={`區間 ${i + 1} 填色`}
+                      className="h-3.5 w-3.5 accent-white cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      maxLength={3}
+                      value={ov?.label !== undefined ? ov.label : String(i + 1)}
+                      onChange={(e) =>
+                        onUpdatePbnLayerOverride(i, {label: e.target.value})
+                      }
+                      aria-label={`區間 ${i + 1} 標籤`}
+                      className="h-6 w-8 rounded-[2px] border border-[#2E2E3A] bg-[#0C0C10] text-center font-mono text-[11px] text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                    <input
+                      type="color"
+                      value={ov?.color ?? '#808080'}
+                      onChange={(e) =>
+                        onUpdatePbnLayerOverride(i, {
+                          color: e.target.value,
+                          fill: true,
+                        })
+                      }
+                      aria-label={`區間 ${i + 1} 顏色`}
+                      className="h-5 w-5 cursor-pointer rounded-[2px] border border-[#343440] bg-transparent p-0"
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

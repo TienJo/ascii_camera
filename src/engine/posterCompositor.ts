@@ -69,6 +69,15 @@ function getModeSpecLabel(settings: FilterSettings): string {
   if (settings.mode === 'jitter') {
     return `FLUID ${settings.jitter.style.toUpperCase()}  ·  JIT ${Math.round(settings.jitter.positionJitter * 100)}%`;
   }
+  if (settings.mode === 'strokes') {
+    return `STROKES  ·  ${settings.strokes.layerCount} LVL  ·  ${settings.strokes.lineWidth}PX`;
+  }
+  if (settings.mode === 'pcb') {
+    return `PCB  ·  ${settings.pcb.layerCount} TIER  ·  ${settings.pcb.unitSize}PX`;
+  }
+  if (settings.mode === 'pbn') {
+    return `PBN  ·  ${settings.pbn.colors} COL`;
+  }
   const modeTag = settings.mode === 'pixel' ? 'PIXEL 5×5' : 'CHAR';
   return `${modeTag}  ·  ${settings.asciiPixel.levels} LVL  ·  ${Math.round(settings.asciiPixel.unitSize)}PX`;
 }

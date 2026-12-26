@@ -68,6 +68,7 @@ jobs:
               '<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />',
               '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
               '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
+              '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
           ]
           inject = "\n    ".join(item for item in perms if item not in text)
           if inject:
@@ -127,6 +128,143 @@ jobs:
           ET.indent(v35_tree, space="    ")
           v35_tree.write(v35_dir / "styles.xml", encoding="utf-8", xml_declaration=True)
           print("Updated styles.xml and values-v35/styles.xml successfully.")
+          EOF
+
+      - name: Add native Android MediaStore auto-save bridge
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          import re
+
+          matches = list(Path("android/app/src/main/java").rglob("MainActivity.java"))
+          if not matches:
+              raise SystemExit("MainActivity.java not found")
+          main_path = matches[0]
+          orig = main_path.read_text(encoding="utf-8")
+          pkg_match = re.search(r"^\s*package\s+([a-zA-Z0-9_.]+);", orig, re.M)
+          pkg = pkg_match.group(1) if pkg_match else "app.ouascii.camera"
+
+          saver_java = f"""package {pkg};
+
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.content.Context;
+          import android.media.MediaScannerConnection;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+
+          public class AndroidMediaSaver {{
+              private final Context context;
+
+              public AndroidMediaSaver(Context context) {{
+                  this.context = context.getApplicationContext();
+              }}
+
+              @JavascriptInterface
+              public boolean saveMedia(final String base64Data, final String mimeType, final String fileName) {{
+                  if (base64Data == null || base64Data.isEmpty()) {{
+                      return false;
+                  }}
+                  new Thread(() -> {{
+                      try {{
+                          String pureBase64 = base64Data;
+                          int commaIdx = pureBase64.indexOf(',');
+                          if (commaIdx >= 0) {{
+                              pureBase64 = pureBase64.substring(commaIdx + 1);
+                          }}
+                          byte[] bytes = Base64.decode(pureBase64, Base64.DEFAULT);
+                          String safeMime = (mimeType != null && !mimeType.isEmpty())
+                              ? mimeType.split(";")[0].trim()
+                              : "video/mp4";
+                          boolean isVideo = safeMime.startsWith("video/");
+                          String safeName = (fileName != null && !fileName.isEmpty())
+                              ? fileName.replaceAll("[^a-zA-Z0-9._-]", "_")
+                              : ("ou_ascii_" + System.currentTimeMillis() + (isVideo ? ".mp4" : ".png"));
+
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {{
+                              ContentResolver resolver = context.getContentResolver();
+                              ContentValues values = new ContentValues();
+                              values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+                              values.put(MediaStore.MediaColumns.MIME_TYPE, safeMime);
+                              values.put(
+                                  MediaStore.MediaColumns.RELATIVE_PATH,
+                                  (isVideo ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES) + "/OU-ASCII"
+                              );
+                              values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+                              Uri collection = isVideo
+                                  ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                                  : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                              Uri uri = resolver.insert(collection, values);
+                              if (uri != null) {{
+                                  try (OutputStream out = resolver.openOutputStream(uri)) {{
+                                      if (out != null) {{
+                                          out.write(bytes);
+                                          out.flush();
+                                      }}
+                                  }}
+                                  ContentValues done = new ContentValues();
+                                  done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                                  resolver.update(uri, done, null, null);
+                              }}
+                          }} else {{
+                              File baseDir = Environment.getExternalStoragePublicDirectory(
+                                  isVideo ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES
+                              );
+                              File targetDir = new File(baseDir, "OU-ASCII");
+                              if (!targetDir.exists()) {{
+                                  targetDir.mkdirs();
+                              }}
+                              File outFile = new File(targetDir, safeName);
+                              try (FileOutputStream fos = new FileOutputStream(outFile)) {{
+                                  fos.write(bytes);
+                                  fos.flush();
+                              }}
+                              MediaScannerConnection.scanFile(
+                                  context,
+                                  new String[]{{outFile.getAbsolutePath()}},
+                                  new String[]{{safeMime}},
+                                  null
+                              );
+                          }}
+                      }} catch (Exception ignored) {{
+                      }}
+                  }}).start();
+                  return true;
+              }}
+          }}
+          """
+          saver_java = "\n".join(line[10:] if line.startswith("          ") else line for line in saver_java.splitlines()) + "\n"
+          (main_path.parent / "AndroidMediaSaver.java").write_text(saver_java, encoding="utf-8")
+
+          main_java = f"""package {pkg};
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {{
+              @Override
+              public void onCreate(Bundle savedInstanceState) {{
+                  super.onCreate(savedInstanceState);
+                  if (this.bridge != null && this.bridge.getWebView() != null) {{
+                      this.bridge.getWebView().addJavascriptInterface(
+                          new AndroidMediaSaver(this),
+                          "AndroidMediaSaver"
+                      );
+                  }}
+              }}
+          }}
+          """
+          main_java = "\n".join(line[10:] if line.startswith("          ") else line for line in main_java.splitlines()) + "\n"
+          main_path.write_text(main_java, encoding="utf-8")
+          print(f"Wrote AndroidMediaSaver.java and updated {main_path} for package {pkg}.")
           EOF
 
       - name: Build debug APK with Gradle

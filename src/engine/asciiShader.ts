@@ -70,6 +70,13 @@ uniform float uJitterCharCount;
 uniform vec3 uJitterTextColor;
 uniform vec3 uJitterBgColor;
 
+// Layered_strokes uniforms (up to 10 sorted layers)
+uniform int uStrokeCount;
+uniform int uStrokeWidth;
+uniform float uStrokeThresholds[10];
+uniform vec3 uStrokeFills[10];
+uniform vec3 uStrokeColors[10];
+
 vec2 mapCoverUv(vec2 uv) {
   vec2 u = vec2(uv.x, 1.0 - uv.y);
   if (uMirror > 0.5) {
@@ -126,7 +133,59 @@ float contrastFactor(float c) {
   return (259.0 * (c + 255.0)) / (255.0 * (259.0 - c));
 }
 
+int findStrokeLayer(float brightness) {
+  int count = uStrokeCount;
+  if (count < 1) count = 1;
+  int idx = count - 1;
+  for (int j = 0; j < 10; j++) {
+    if (j >= count) break;
+    if (brightness <= uStrokeThresholds[j]) {
+      idx = j;
+      break;
+    }
+  }
+  return idx;
+}
+
 void main() {
+  // MODE 4: Exact Layered_strokes (multi-layer brightness threshold + bottom-right edge stroke)
+  if (uMode == 4) {
+    vec2 suv = mapCoverUv(vUv);
+    vec3 c0 = texture(uSource, suv).rgb * 255.0;
+    float b0 = 0.299 * c0.r + 0.587 * c0.g + 0.114 * c0.b;
+    int curLayer = findStrokeLayer(b0);
+
+    vec2 pxStep = 1.0 / max(uResolution, vec2(1.0));
+    int lw = int(clamp(float(uStrokeWidth), 1.0, 8.0));
+    bool isEdge = false;
+
+    for (int dy = 0; dy <= 8; dy++) {
+      if (dy > lw || isEdge) break;
+      for (int dx = 0; dx <= 8; dx++) {
+        if (dx > lw) break;
+        if (dx == 0 && dy == 0) continue;
+        vec2 nUv = vUv + vec2(float(dx) * pxStep.x, -float(dy) * pxStep.y);
+        if (nUv.x >= 0.0 && nUv.x <= 1.0 && nUv.y >= 0.0 && nUv.y <= 1.0) {
+          vec3 cn = texture(uSource, mapCoverUv(nUv)).rgb * 255.0;
+          float bn = 0.299 * cn.r + 0.587 * cn.g + 0.114 * cn.b;
+          if (findStrokeLayer(bn) != curLayer) {
+            isEdge = true;
+            break;
+          }
+        }
+      }
+    }
+
+    vec3 outCol = isEdge ? uStrokeColors[0] : uStrokeFills[0];
+    for (int i = 0; i < 10; i++) {
+      if (i == curLayer) {
+        outCol = isEdge ? uStrokeColors[i] : uStrokeFills[i];
+      }
+    }
+    fragColor = vec4(outCol, 1.0);
+    return;
+  }
+
   // MODE 2: Exact 2_color_trans (OU / PROCESS Advanced Thresholding)
   if (uMode == 2) {
     vec2 suv = mapCoverUv(vUv);
@@ -341,7 +400,13 @@ function buildPixelAtlas(layers: LayerConfig[]): HTMLCanvasElement {
 }
 
 function getAtlasSignature(settings: FilterSettings): string {
-  if (settings.mode === 'threshold' || settings.mode === 'dither') {
+  if (
+    settings.mode === 'threshold' ||
+    settings.mode === 'dither' ||
+    settings.mode === 'strokes' ||
+    settings.mode === 'pcb' ||
+    settings.mode === 'pbn'
+  ) {
     return settings.mode;
   }
   if (settings.mode === 'char') {
@@ -456,6 +521,11 @@ export class AsciiShaderEngine {
       'uJitterCharCount',
       'uJitterTextColor',
       'uJitterBgColor',
+      'uStrokeCount',
+      'uStrokeWidth',
+      'uStrokeThresholds',
+      'uStrokeFills',
+      'uStrokeColors',
     ];
     for (const name of names) {
       this.uniforms[name] = gl.getUniformLocation(this.program, name);
@@ -544,7 +614,9 @@ export class AsciiShaderEngine {
           ? 1
           : settings.mode === 'threshold'
             ? 2
-            : 3;
+            : settings.mode === 'strokes'
+              ? 4
+              : 3;
 
     const scaleFactor = Math.max(targetWidth, targetHeight) / 960;
     const effectiveUnitSize = Math.max(
@@ -612,6 +684,34 @@ export class AsciiShaderEngine {
     gl.uniform1f(this.uniforms.uJitterCharCount, this.jitterCharCount);
     gl.uniform3f(this.uniforms.uJitterTextColor, jText[0], jText[1], jText[2]);
     gl.uniform3f(this.uniforms.uJitterBgColor, jBg[0], jBg[1], jBg[2]);
+
+    const sortedStrokes = [...settings.strokes.layers]
+      .slice(0, Math.max(1, Math.min(10, settings.strokes.layerCount)))
+      .sort((a, b) => a.threshold - b.threshold);
+    const strokeThresholds = new Float32Array(10);
+    const strokeFills = new Float32Array(30);
+    const strokeCols = new Float32Array(30);
+    for (let i = 0; i < 10; i++) {
+      const layer = sortedStrokes[Math.min(i, sortedStrokes.length - 1)];
+      strokeThresholds[i] = layer?.threshold ?? 255;
+      const f = hexToRgbVec3(layer?.fill ?? '#ffffff');
+      const s = hexToRgbVec3(layer?.stroke ?? '#ff3300');
+      strokeFills[i * 3] = f[0];
+      strokeFills[i * 3 + 1] = f[1];
+      strokeFills[i * 3 + 2] = f[2];
+      strokeCols[i * 3] = s[0];
+      strokeCols[i * 3 + 1] = s[1];
+      strokeCols[i * 3 + 2] = s[2];
+    }
+    const effectiveStrokeW = Math.max(
+      1,
+      Math.min(8, Math.round(settings.strokes.lineWidth))
+    );
+    gl.uniform1i(this.uniforms.uStrokeCount, sortedStrokes.length);
+    gl.uniform1i(this.uniforms.uStrokeWidth, effectiveStrokeW);
+    gl.uniform1fv(this.uniforms.uStrokeThresholds, strokeThresholds);
+    gl.uniform3fv(this.uniforms.uStrokeFills, strokeFills);
+    gl.uniform3fv(this.uniforms.uStrokeColors, strokeCols);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

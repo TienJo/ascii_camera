@@ -7,6 +7,8 @@ import {
 } from 'react';
 import {AsciiShaderEngine} from '../engine/asciiShader';
 import {DitherRenderer} from '../engine/ditherRenderer';
+import {PbnRenderer} from '../engine/pbnRenderer';
+import {PcbRenderer} from '../engine/pcbRenderer';
 import {
   composePosterFrame,
   computeCanvasDimensions,
@@ -47,6 +49,7 @@ interface CameraCanvasProps {
   uploadedUrl: string | null;
   uploadedKind: 'image' | 'video' | null;
   facingMode: 'environment' | 'user';
+  cameraRetryKey?: number;
   filterSettings: FilterSettings;
   frameSettings: FrameSettings;
   coordinatesText: string;
@@ -82,6 +85,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       uploadedUrl,
       uploadedKind,
       facingMode,
+      cameraRetryKey = 0,
       filterSettings,
       frameSettings,
       coordinatesText,
@@ -94,8 +98,11 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const ditherCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const extra2dCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const engineRef = useRef<AsciiShaderEngine | null>(null);
     const ditherEngineRef = useRef<DitherRenderer | null>(null);
+    const pcbEngineRef = useRef<PcbRenderer | null>(null);
+    const pbnEngineRef = useRef<PbnRenderer | null>(null);
 
     const videoElRef = useRef<HTMLVideoElement | null>(null);
     const imageElRef = useRef<HTMLImageElement | null>(null);
@@ -145,11 +152,23 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     useEffect(() => {
       const glCanvas = document.createElement('canvas');
       const ditherCanvas = document.createElement('canvas');
+      const extra2dCanvas = document.createElement('canvas');
       glCanvasRef.current = glCanvas;
       ditherCanvasRef.current = ditherCanvas;
+      extra2dCanvasRef.current = extra2dCanvas;
 
       try {
         ditherEngineRef.current = new DitherRenderer();
+      } catch {
+        // Handled gracefully if unavailable
+      }
+      try {
+        pcbEngineRef.current = new PcbRenderer();
+      } catch {
+        // Handled gracefully if unavailable
+      }
+      try {
+        pbnEngineRef.current = new PbnRenderer();
       } catch {
         // Handled gracefully if unavailable
       }
@@ -167,6 +186,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         engineRef.current?.dispose();
         engineRef.current = null;
         ditherEngineRef.current = null;
+        pcbEngineRef.current = null;
+        pbnEngineRef.current = null;
       };
     }, []);
 
@@ -202,7 +223,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           !navigator.mediaDevices ||
           !navigator.mediaDevices.getUserMedia
         ) {
-          onCameraError('目前環境不支援即時鏡頭，已切換至範例素材預覽。');
+          onCameraError('unavailable');
           return;
         }
         try {
@@ -231,8 +252,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           if (cancelled) return;
           const reason =
             err instanceof DOMException && err.name === 'NotAllowedError'
-              ? '尚未取得攝影機權限，已為您保留範例素材預覽。'
-              : '無法開啟裝置鏡頭，請改用範例素材或匯入相簿媒體。';
+              ? 'denied'
+              : 'unavailable';
           onCameraError(reason);
         }
       };
@@ -271,7 +292,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           stopCameraStream();
         }
       };
-    }, [sourceMode, sampleSrc, uploadedUrl, uploadedKind, facingMode]);
+    }, [sourceMode, sampleSrc, uploadedUrl, uploadedKind, facingMode, cameraRetryKey]);
 
     const getActiveSource = () => {
       const mode = modeRef.current;
@@ -311,11 +332,14 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       const renderTick = (now: number) => {
         const engine = engineRef.current;
         const ditherEngine = ditherEngineRef.current;
+        const pcbEngine = pcbEngineRef.current;
+        const pbnEngine = pbnEngineRef.current;
         const displayCanvas = displayCanvasRef.current;
         const glCanvas = glCanvasRef.current;
         const ditherCanvas = ditherCanvasRef.current;
+        const extra2dCanvas = extra2dCanvasRef.current;
 
-        if (displayCanvas && glCanvas && ditherCanvas) {
+        if (displayCanvas && glCanvas && ditherCanvas && extra2dCanvas) {
           const active = getActiveSource();
           if (active) {
             const fs = frameRef.current;
@@ -357,6 +381,31 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
                 false
               );
               renderedCanvas = ditherCanvas;
+            } else if (st.mode === 'pcb' && pcbEngine) {
+              pcbEngine.render(
+                active.el,
+                active.width,
+                active.height,
+                extra2dCanvas,
+                innerW,
+                innerH,
+                st.pcb,
+                active.mirror
+              );
+              renderedCanvas = extra2dCanvas;
+            } else if (st.mode === 'pbn' && pbnEngine) {
+              pbnEngine.render(
+                active.el,
+                active.width,
+                active.height,
+                extra2dCanvas,
+                innerW,
+                innerH,
+                st.pbn,
+                active.mirror,
+                false
+              );
+              renderedCanvas = extra2dCanvas;
             } else if (engine) {
               engine.render(
                 active.el,
@@ -405,9 +454,12 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       capturePhoto: async () => {
         const engine = engineRef.current;
         const ditherEngine = ditherEngineRef.current;
+        const pcbEngine = pcbEngineRef.current;
+        const pbnEngine = pbnEngineRef.current;
         const glCanvas = glCanvasRef.current;
         const ditherCanvas = ditherCanvasRef.current;
-        if (!glCanvas || !ditherCanvas) return null;
+        const extra2dCanvas = extra2dCanvasRef.current;
+        if (!glCanvas || !ditherCanvas || !extra2dCanvas) return null;
 
         const active = getActiveSource();
         if (!active) return null;
@@ -443,6 +495,31 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             true
           );
           renderedCanvas = ditherCanvas;
+        } else if (st.mode === 'pcb' && pcbEngine) {
+          pcbEngine.render(
+            active.el,
+            active.width,
+            active.height,
+            extra2dCanvas,
+            innerW,
+            innerH,
+            st.pcb,
+            active.mirror
+          );
+          renderedCanvas = extra2dCanvas;
+        } else if (st.mode === 'pbn' && pbnEngine) {
+          pbnEngine.render(
+            active.el,
+            active.width,
+            active.height,
+            extra2dCanvas,
+            innerW,
+            innerH,
+            st.pbn,
+            active.mirror,
+            true
+          );
+          renderedCanvas = extra2dCanvas;
         } else if (engine) {
           engine.render(
             active.el,

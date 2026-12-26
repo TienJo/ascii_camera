@@ -2,25 +2,20 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Camera,
   ChevronDown,
-  FlipHorizontal,
-  Frame,
   ImagePlus,
-  Images,
-  Layers,
+  RefreshCw,
   SlidersHorizontal,
-  Square,
-  Video,
+  SwitchCamera,
 } from 'lucide-react';
-import {
-  BottomDockPanel,
-  DockTraySection,
-} from './components/BottomDockPanel';
+import {BottomDockPanel} from './components/BottomDockPanel';
 import {CameraCanvas, CameraCanvasHandle} from './components/CameraCanvas';
 import {CaptureModal} from './components/CaptureModal';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import {
   BUILTIN_PRESETS,
   cloneFilterSettings,
+  createDefaultPcbLayers,
+  createDefaultStrokeLayers,
   DEFAULT_FILTER_SETTINGS,
   DEFAULT_FRAME_SETTINGS,
   ENGINE_MODES,
@@ -32,7 +27,6 @@ import {usePresetsStorage} from './hooks/usePresetsStorage';
 import {
   AsciiPixelSettings,
   CapturedItem,
-  CaptureMode,
   DitherSettings,
   EngineMode,
   FilterPreset,
@@ -40,9 +34,16 @@ import {
   FrameSettings,
   JitterSettings,
   LayerConfig,
+  LayeredStrokesSettings,
   MediaSourceMode,
+  PbnLayerOverride,
+  PbnSettings,
+  PcbLayerConfig,
+  PcbSettings,
+  StrokeLayerConfig,
   ThresholdSettings,
 } from './types/camera';
+import {saveMediaBlob} from './utils/saveMedia';
 
 function formatRecordingTimer(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -53,9 +54,14 @@ function formatRecordingTimer(seconds: number): string {
 export default function App() {
   const cameraRef = useRef<CameraCanvasHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const isPressingRef = useRef(false);
+  const longPressTriggeredRef = useRef(false);
+  const stopOnUpRef = useRef(false);
 
-  const [sourceMode, setSourceMode] = useState<MediaSourceMode>('sample');
-  const [sampleId, setSampleId] = useState<string>(SAMPLE_SCENES[0].id);
+  const [sourceMode, setSourceMode] = useState<MediaSourceMode>('camera');
+  const [cameraRetryKey, setCameraRetryKey] = useState(0);
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
   const [uploadedKind, setUploadedKind] = useState<'image' | 'video' | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -70,11 +76,11 @@ export default function App() {
     BUILTIN_PRESETS[0].id
   );
 
-  // Camera-app style expandable bottom tray (NEVER overlaps the live viewfinder!)
-  const [openTray, setOpenTray] = useState<DockTraySection>(null);
+  // Expandable parameter panel (toggled by the tiny borderless icon above modes)
+  const [paramsOpen, setParamsOpen] = useState(false);
 
-  const [captureMode, setCaptureMode] = useState<CaptureMode>('photo');
   const [isRecording, setIsRecording] = useState(false);
+  const [isHolding, setIsHolding] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [isCapturing, setIsCapturing] = useState(false);
   const [showFlash, setShowFlash] = useState(false);
@@ -84,11 +90,8 @@ export default function App() {
   const [captures, setCaptures] = useState<CapturedItem[]>([]);
   const [selectedCapture, setSelectedCapture] = useState<CapturedItem | null>(null);
 
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [liveFps, setLiveFps] = useState<number>(60);
-  const [coordinatesText, setCoordinatesText] = useState<string>(
-    SAMPLE_SCENES[0].location
-  );
+  const [coordinatesText, setCoordinatesText] = useState<string>('CAMERA FEED');
 
   const {customPresets, savePreset, deletePreset} = usePresetsStorage();
 
@@ -97,10 +100,7 @@ export default function App() {
     [filterSettings]
   );
 
-  const currentSample = useMemo(
-    () => SAMPLE_SCENES.find((s) => s.id === sampleId) ?? SAMPLE_SCENES[0],
-    [sampleId]
-  );
+  const fallbackSample = SAMPLE_SCENES[0];
 
   const activeModeLabel = useMemo(
     () =>
@@ -109,19 +109,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    const safeAccent =
-      currentAccent.toLowerCase() === '#000000' ||
-      currentAccent.toLowerCase() === '#0a0a0c' ||
-      currentAccent.toLowerCase() === '#0a1d5e'
-        ? '#C5F82A'
-        : currentAccent;
-    document.documentElement.style.setProperty('--accent', safeAccent);
-  }, [currentAccent]);
-
-  useEffect(() => {
-    if (sourceMode === 'sample') {
-      setCoordinatesText(currentSample.location);
-    } else if (sourceMode === 'upload') {
+    if (sourceMode === 'upload') {
       setCoordinatesText('LOCAL IMPORT');
     } else if (
       sourceMode === 'camera' &&
@@ -142,17 +130,7 @@ export default function App() {
         {timeout: 5000, maximumAge: 60000}
       );
     }
-  }, [sourceMode, currentSample.location]);
-
-  const showNotice = useCallback((message: string) => {
-    setStatusNotice(message);
-  }, []);
-
-  useEffect(() => {
-    if (!statusNotice) return;
-    const t = window.setTimeout(() => setStatusNotice(null), 3200);
-    return () => window.clearTimeout(t);
-  }, [statusNotice]);
+  }, [sourceMode]);
 
   useEffect(() => {
     if (!isRecording) {
@@ -168,14 +146,12 @@ export default function App() {
 
   useEffect(() => {
     return () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
       if (uploadedUrl) URL.revokeObjectURL(uploadedUrl);
     };
   }, [uploadedUrl]);
-
-  // Toggle bottom tray section cleanly
-  const toggleTray = useCallback((section: Exclude<DockTraySection, null>) => {
-    setOpenTray((prev) => (prev === section ? null : section));
-  }, []);
 
   // Engine mode & parameter handlers
   const handleSwitchMode = useCallback((mode: EngineMode) => {
@@ -296,8 +272,7 @@ export default function App() {
         noise: 0,
       },
     }));
-    showNotice('已重設曝光、對比與噪點');
-  }, [showNotice]);
+  }, []);
 
   const handleSwapThresholdColors = useCallback(() => {
     setFilterSettings((prev) => ({
@@ -325,21 +300,16 @@ export default function App() {
   const handleExportSequence = useCallback(async () => {
     if (!cameraRef.current || isExportingSequence) return;
     setIsExportingSequence(true);
-    setSeqProgressText('準備中...');
+    setSeqProgressText('...');
     try {
-      const count = await cameraRef.current.exportDitherSequence(
-        (cur, total) => setSeqProgressText(`${cur}/${total}`)
+      await cameraRef.current.exportDitherSequence((cur, total) =>
+        setSeqProgressText(`${cur}/${total}`)
       );
-      if (count > 0) {
-        showNotice(`已匯出 ${count} 幀點陣序列 PNG`);
-      } else {
-        showNotice('畫面尚未就緒，無法匯出序列');
-      }
     } finally {
       setIsExportingSequence(false);
       setSeqProgressText(null);
     }
-  }, [isExportingSequence, showNotice]);
+  }, [isExportingSequence]);
 
   const handleUpdateJitter = useCallback(
     <K extends keyof JitterSettings>(key: K, value: JitterSettings[K]) => {
@@ -364,6 +334,145 @@ export default function App() {
     setActivePresetId(null);
   }, []);
 
+  const handleUpdateStrokes = useCallback(
+    <K extends keyof LayeredStrokesSettings>(
+      key: K,
+      value: LayeredStrokesSettings[K]
+    ) => {
+      setFilterSettings((prev) => ({
+        ...prev,
+        strokes: {...prev.strokes, [key]: value},
+      }));
+      setActivePresetId(null);
+    },
+    []
+  );
+
+  const handleUpdateStrokeLayer = useCallback(
+    (index: number, patch: Partial<StrokeLayerConfig>) => {
+      setFilterSettings((prev) => ({
+        ...prev,
+        strokes: {
+          ...prev.strokes,
+          layers: prev.strokes.layers.map((layer, i) =>
+            i === index ? {...layer, ...patch} : layer
+          ),
+        },
+      }));
+      setActivePresetId(null);
+    },
+    []
+  );
+
+  const handleResetStrokeLayers = useCallback((count: number) => {
+    const safeCount = Math.max(1, Math.min(10, Math.round(count)));
+    setFilterSettings((prev) => ({
+      ...prev,
+      strokes: {
+        ...prev.strokes,
+        layerCount: safeCount,
+        layers: createDefaultStrokeLayers(safeCount),
+      },
+    }));
+    setActivePresetId(null);
+  }, []);
+
+  const handleRandomizeStrokeColors = useCallback(() => {
+    setFilterSettings((prev) => ({
+      ...prev,
+      strokes: {
+        ...prev.strokes,
+        layers: prev.strokes.layers.map((layer) => ({
+          ...layer,
+          fill: getRandomHexColor(),
+          stroke: getRandomHexColor(),
+        })),
+      },
+    }));
+    setActivePresetId(null);
+  }, []);
+
+  const handleUpdatePcb = useCallback(
+    <K extends keyof PcbSettings>(key: K, value: PcbSettings[K]) => {
+      setFilterSettings((prev) => ({
+        ...prev,
+        pcb: {...prev.pcb, [key]: value},
+      }));
+      setActivePresetId(null);
+    },
+    []
+  );
+
+  const handleUpdatePcbLayer = useCallback(
+    (index: number, patch: Partial<PcbLayerConfig>) => {
+      setFilterSettings((prev) => ({
+        ...prev,
+        pcb: {
+          ...prev.pcb,
+          layers: prev.pcb.layers.map((layer, i) =>
+            i === index ? {...layer, ...patch} : layer
+          ),
+        },
+      }));
+      setActivePresetId(null);
+    },
+    []
+  );
+
+  const handleChangePcbLayerCount = useCallback((count: number) => {
+    const safeCount = Math.max(2, Math.min(6, Math.round(count)));
+    setFilterSettings((prev) => ({
+      ...prev,
+      pcb: {
+        ...prev.pcb,
+        layerCount: safeCount,
+        layers: createDefaultPcbLayers(safeCount),
+      },
+    }));
+    setActivePresetId(null);
+  }, []);
+
+  const handleUpdatePbn = useCallback(
+    <K extends keyof PbnSettings>(key: K, value: PbnSettings[K]) => {
+      setFilterSettings((prev) => {
+        if (key === 'fillAll') {
+          const clearedOverrides = prev.pbn.layerOverrides.map((ov) =>
+            ov ? {...ov, fill: undefined} : ov
+          );
+          return {
+            ...prev,
+            pbn: {
+              ...prev.pbn,
+              fillAll: value as boolean,
+              layerOverrides: clearedOverrides,
+            },
+          };
+        }
+        return {
+          ...prev,
+          pbn: {...prev.pbn, [key]: value},
+        };
+      });
+      setActivePresetId(null);
+    },
+    []
+  );
+
+  const handleUpdatePbnLayerOverride = useCallback(
+    (index: number, patch: Partial<PbnLayerOverride>) => {
+      setFilterSettings((prev) => {
+        const next = [...prev.pbn.layerOverrides];
+        next[index] = {...(next[index] ?? {}), ...patch};
+        return {
+          ...prev,
+          pbn: {...prev.pbn, layerOverrides: next},
+        };
+      });
+      setActivePresetId(null);
+    },
+    []
+  );
+
   const handleSelectPreset = useCallback((preset: FilterPreset) => {
     setFilterSettings(cloneFilterSettings(preset.settings));
     if (preset.frame) {
@@ -387,16 +496,9 @@ export default function App() {
       });
       if (created) {
         setActivePresetId(created.id);
-        showNotice(`已儲存配方「${created.name}」`);
       }
     },
-    [
-      filterSettings,
-      frameSettings.enabled,
-      frameSettings.aspectRatio,
-      savePreset,
-      showNotice,
-    ]
+    [filterSettings, frameSettings.enabled, frameSettings.aspectRatio, savePreset]
   );
 
   const activePresetLabel = useMemo(() => {
@@ -414,31 +516,40 @@ export default function App() {
     if (!file) return;
     const isVideo = file.type.startsWith('video/');
     const isImage = file.type.startsWith('image/');
-    if (!isVideo && !isImage) {
-      showNotice('請選擇圖片或影片檔案');
-      return;
-    }
+    if (!isVideo && !isImage) return;
     const objectUrl = URL.createObjectURL(file);
     if (uploadedUrl) {
       URL.revokeObjectURL(uploadedUrl);
     }
     setUploadedUrl(objectUrl);
     setUploadedKind(isVideo ? 'video' : 'image');
+    setCameraError(null);
     setSourceMode('upload');
-    showNotice(isVideo ? '已載入相簿影片，可即時套用濾鏡與錄影' : '已載入相簿照片');
   };
 
-  const handleCameraError = useCallback(
-    (msg: string) => {
-      setSourceMode('sample');
-      showNotice(msg);
-    },
-    [showNotice]
-  );
+  const handleCameraError = useCallback((reason: string) => {
+    setCameraError(reason);
+  }, []);
 
   const handleCameraReady = useCallback(() => {
-    showNotice('已開啟即時鏡頭');
-  }, [showNotice]);
+    setCameraError(null);
+  }, []);
+
+  const handleRetryCamera = useCallback(() => {
+    setCameraError(null);
+    setSourceMode('camera');
+    setCameraRetryKey((k) => k + 1);
+  }, []);
+
+  const handleFlipCamera = useCallback(() => {
+    if (isRecording) return;
+    setCameraError(null);
+    if (sourceMode !== 'camera') {
+      setSourceMode('camera');
+    } else {
+      setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'));
+    }
+  }, [isRecording, sourceMode]);
 
   const handleCapturePhoto = useCallback(async () => {
     if (!cameraRef.current || isCapturing) return;
@@ -447,14 +558,11 @@ export default function App() {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       navigator.vibrate(25);
     }
-    window.setTimeout(() => setShowFlash(false), 200);
+    window.setTimeout(() => setShowFlash(false), 180);
 
     try {
       const result = await cameraRef.current.capturePhoto();
-      if (!result) {
-        showNotice('畫面尚未就緒，請稍候再試');
-        return;
-      }
+      if (!result) return;
       const url = URL.createObjectURL(result.blob);
       const item: CapturedItem = {
         id: String(Date.now()),
@@ -471,59 +579,107 @@ export default function App() {
         createdAt: Date.now(),
       };
       setCaptures((prev) => [item, ...prev]);
-      showNotice(`已拍攝高畫質成片（${result.width}×${result.height}）`);
     } finally {
       setIsCapturing(false);
     }
-  }, [activePresetLabel, currentAccent, isCapturing, showNotice]);
+  }, [activePresetLabel, currentAccent, isCapturing]);
 
-  const handleToggleRecording = useCallback(async () => {
+  const handleStartRecording = useCallback(() => {
+    if (!cameraRef.current || isRecording) return;
+    const ok = cameraRef.current.startRecording();
+    if (!ok) return;
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate([20, 30]);
+    }
+    setIsRecording(true);
+  }, [isRecording]);
+
+  const handleStopAndSaveVideo = useCallback(async () => {
     if (!cameraRef.current) return;
-    if (!isRecording) {
-      const ok = cameraRef.current.startRecording();
-      if (!ok) {
-        showNotice('目前瀏覽器不支援畫布錄影匯出');
-        return;
-      }
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate([20, 40, 20]);
-      }
-      setIsRecording(true);
-    } else {
-      const result = await cameraRef.current.stopRecording();
-      setIsRecording(false);
-      if (!result) {
-        showNotice('錄影匯出失敗，請再試一次');
-        return;
-      }
-      const url = URL.createObjectURL(result.blob);
-      const item: CapturedItem = {
-        id: String(Date.now()),
-        type: 'video',
-        url,
-        thumbUrl: result.thumbUrl,
-        mimeType: result.mimeType,
-        extension: result.extension,
-        presetName: activePresetLabel,
-        paletteAccent: currentAccent,
-        width: result.width,
-        height: result.height,
-        durationSec: result.durationSec,
-        createdAt: Date.now(),
-      };
-      setCaptures((prev) => [item, ...prev]);
-      setSelectedCapture(item);
-      showNotice(`已完成 ${result.durationSec.toFixed(1)} 秒短片錄製`);
-    }
-  }, [activePresetLabel, currentAccent, isRecording, showNotice]);
+    setIsRecording(false);
+    const result = await cameraRef.current.stopRecording();
+    if (!result) return;
 
-  const handlePrimaryShutter = useCallback(() => {
-    if (captureMode === 'photo') {
-      void handleCapturePhoto();
-    } else {
-      void handleToggleRecording();
+    const timestamp = Date.now();
+    const fileName = `ou-ascii-${timestamp}.${result.extension}`;
+
+    // Save directly to device gallery (Android MediaStore) or instant download (Web)
+    // without opening any confirmation / download / delete modal.
+    void saveMediaBlob(result.blob, result.mimeType, fileName);
+
+    const url = URL.createObjectURL(result.blob);
+    const item: CapturedItem = {
+      id: String(timestamp),
+      type: 'video',
+      url,
+      thumbUrl: result.thumbUrl,
+      mimeType: result.mimeType,
+      extension: result.extension,
+      presetName: activePresetLabel,
+      paletteAccent: currentAccent,
+      width: result.width,
+      height: result.height,
+      durationSec: result.durationSec,
+      createdAt: timestamp,
+    };
+    setCaptures((prev) => [item, ...prev]);
+  }, [activePresetLabel, currentAccent]);
+
+  const clearHoldTimer = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
     }
-  }, [captureMode, handleCapturePhoto, handleToggleRecording]);
+  }, []);
+
+  const handleShutterPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (isCapturing || isPressingRef.current) return;
+
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      isPressingRef.current = true;
+      longPressTriggeredRef.current = false;
+
+      if (isRecording) {
+        stopOnUpRef.current = true;
+        return;
+      }
+
+      stopOnUpRef.current = false;
+      setIsHolding(true);
+      clearHoldTimer();
+      holdTimerRef.current = window.setTimeout(() => {
+        holdTimerRef.current = null;
+        if (!isPressingRef.current) return;
+        longPressTriggeredRef.current = true;
+        setIsHolding(false);
+        handleStartRecording();
+      }, 2000);
+    },
+    [clearHoldTimer, handleStartRecording, isCapturing, isRecording]
+  );
+
+  const handleShutterPointerUp = useCallback(() => {
+    if (!isPressingRef.current) return;
+    isPressingRef.current = false;
+    clearHoldTimer();
+    setIsHolding(false);
+
+    if (stopOnUpRef.current) {
+      stopOnUpRef.current = false;
+      void handleStopAndSaveVideo();
+      return;
+    }
+
+    if (longPressTriggeredRef.current) {
+      // Released after 2s hold: keep recording hands-free until the next tap.
+      longPressTriggeredRef.current = false;
+      return;
+    }
+
+    void handleCapturePhoto();
+  }, [clearHoldTimer, handleCapturePhoto, handleStopAndSaveVideo]);
 
   const handleDeleteCapture = useCallback(
     (id: string) => {
@@ -546,14 +702,18 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || selectedCapture) {
         return;
       }
-      if (e.code === 'Space') {
+      if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
-        handlePrimaryShutter();
+        if (isRecording) {
+          void handleStopAndSaveVideo();
+        } else {
+          void handleCapturePhoto();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handlePrimaryShutter, selectedCapture]);
+  }, [handleCapturePhoto, handleStopAndSaveVideo, isRecording, selectedCapture]);
 
   const latestCapture = captures[0] ?? null;
 
@@ -567,76 +727,18 @@ export default function App() {
         className="hidden"
       />
 
-      {/* UNOBSTRUCTED LIVE VIEWFINDER (no top header bar; safe-area padded for Android/iOS status bar) */}
-      <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#060608] px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:px-4 sm:pb-3">
-        {/* Compact Top Strip (sample switcher / REC badge / fps) */}
-        <div className="flex min-h-[40px] shrink-0 items-center justify-between gap-2 pb-1.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {sourceMode === 'sample' ? (
-              <div className="flex items-center gap-1 rounded-md border border-[#26262E]/80 bg-black/65 p-1 backdrop-blur-sm">
-                {SAMPLE_SCENES.map((scene) => {
-                  const active = scene.id === sampleId;
-                  return (
-                    <button
-                      key={scene.id}
-                      type="button"
-                      onClick={() => setSampleId(scene.id)}
-                      className={`h-8 w-8 overflow-hidden rounded-[3px] border transition-all cursor-pointer ${
-                        active
-                          ? 'border-[var(--accent)] opacity-100'
-                          : 'border-transparent opacity-55 hover:opacity-90'
-                      }`}
-                      title={scene.label}
-                      aria-label={`切換範例：${scene.label}`}
-                    >
-                      <img
-                        src={scene.src}
-                        alt={scene.label}
-                        className="h-full w-full object-cover"
-                        referrerPolicy="no-referrer"
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-            ) : sourceMode === 'upload' ? (
-              <button
-                type="button"
-                onClick={() => setSourceMode('sample')}
-                className="inline-flex h-8 items-center gap-1 rounded-md border border-[#26262E] bg-[#121216] px-2.5 text-[11px] font-medium text-[#C4C4D0] hover:border-[var(--accent)] hover:text-[#F4F4F5] cursor-pointer"
-              >
-                <Images className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>回範例</span>
-              </button>
-            ) : null}
-          </div>
-
-          <div className="flex shrink-0 items-center justify-center">
-            {isRecording && (
-              <div className="pointer-events-none flex items-center gap-2 rounded-sm bg-black/85 px-3 py-1 font-mono-tabular text-xs font-semibold text-white">
-                <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
-                <span>REC {formatRecordingTimer(recordSeconds)}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <PWAInstallButton />
-            <div className="pointer-events-none rounded-sm bg-black/55 px-2 py-1 font-mono-tabular text-[11px] text-[#C4C4D0]">
-              {liveFps} fps
-            </div>
-          </div>
-        </div>
-
+      {/* FULL-BLEED LIVE VIEWFINDER (camera extends behind mode bar & param icon) */}
+      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#060608]">
         {/* Live Canvas Frame */}
         <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
           <CameraCanvas
             ref={cameraRef}
             sourceMode={sourceMode}
-            sampleSrc={currentSample.src}
+            sampleSrc={fallbackSample.src}
             uploadedUrl={uploadedUrl}
             uploadedKind={uploadedKind}
             facingMode={facingMode}
+            cameraRetryKey={cameraRetryKey}
             filterSettings={filterSettings}
             frameSettings={frameSettings}
             coordinatesText={coordinatesText}
@@ -645,130 +747,71 @@ export default function App() {
             onFpsUpdate={setLiveFps}
           />
 
+          {sourceMode === 'camera' && cameraError && (
+            <button
+              type="button"
+              onClick={handleRetryCamera}
+              aria-label="重新開啟相機"
+              className="absolute inset-0 m-auto flex h-14 w-14 items-center justify-center rounded-full border border-[#30303C] bg-[#141418]/90 text-[#F4F4F5] hover:border-[var(--accent)] cursor-pointer"
+            >
+              <RefreshCw className="h-6 w-6" aria-hidden="true" />
+            </button>
+          )}
+
           {showFlash && (
             <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-white" />
           )}
-
-          {statusNotice && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="pointer-events-none absolute bottom-3 left-1/2 max-w-[90vw] -translate-x-1/2 truncate rounded-md border border-[#2E2E38] bg-[#121216]/95 px-3.5 py-2 text-xs text-[#F4F4F5] shadow-xl backdrop-blur-sm"
-            >
-              {statusNotice}
-            </div>
-          )}
         </div>
-      </main>
 
-      {/* === CAMERA BOTTOM DOCK (Everything lives below the live image) === */}
-      <footer className="shrink-0 border-t border-[#1F1F28] bg-[#0B0B0E] pb-[max(0.625rem,env(safe-area-inset-bottom))]">
-        {/* 1. Contextual Parameter & Source Bar RIGHT ABOVE Selected Mode */}
-        <div className="no-scrollbar overflow-x-auto px-2.5 py-2">
-          <div className="mx-auto flex w-max min-w-full items-center justify-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => toggleTray('params')}
-              className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                openTray === 'params'
-                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[#0A0A0C]'
-                  : 'border-[#30303C] bg-[#15151B] text-[#F4F4F5] hover:border-[var(--accent)]'
-              }`}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{activeModeLabel}參數</span>
-              {openTray === 'params' && (
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => toggleTray('presets')}
-              className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                openTray === 'presets'
-                  ? 'border-[var(--accent)] bg-[#1A1A22] text-[var(--accent)]'
-                  : 'border-[#262630] bg-[#131318] text-[#C4C4D0] hover:text-[#F4F4F5]'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>預設</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => toggleTray('frame')}
-              className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                openTray === 'frame' || frameSettings.enabled
-                  ? 'border-[var(--accent)] bg-[#1A1A22] text-[var(--accent)]'
-                  : 'border-[#262630] bg-[#131318] text-[#C4C4D0] hover:text-[#F4F4F5]'
-              }`}
-            >
-              <Frame className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>海報</span>
-            </button>
-
-            <span className="mx-0.5 h-5 w-px shrink-0 bg-[#262630]" aria-hidden="true" />
-
-            <button
-              type="button"
-              onClick={() =>
-                setSourceMode((prev) => (prev === 'camera' ? 'sample' : 'camera'))
-              }
-              aria-label={sourceMode === 'camera' ? '切換回範例圖片' : '開啟即時鏡頭'}
-              className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                sourceMode === 'camera'
-                  ? 'border-[var(--accent)] bg-[#1A1A22] text-[var(--accent)]'
-                  : 'border-[#262630] bg-[#131318] text-[#C4C4D0] hover:text-[#F4F4F5]'
-              }`}
-            >
-              {sourceMode === 'camera' ? (
-                <>
-                  <Images className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>範例</span>
-                </>
-              ) : (
-                <>
-                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>鏡頭</span>
-                </>
-              )}
-            </button>
-
-            {sourceMode === 'camera' && (
+        {/* Floating Top Overlay (transparent over camera view, safe-area padded) */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))]">
+          <div className="pointer-events-auto flex min-w-0 items-center gap-1.5">
+            {sourceMode === 'upload' ? (
               <button
                 type="button"
-                onClick={() =>
-                  setFacingMode((prev) =>
-                    prev === 'environment' ? 'user' : 'environment'
-                  )
-                }
-                aria-label="切換前後鏡頭"
-                title="切換前後鏡頭"
-                className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-md border border-[#262630] bg-[#131318] text-[#E4E4EA] hover:border-[var(--accent)] cursor-pointer"
+                onClick={handleRetryCamera}
+                className="flex h-8 w-8 items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] cursor-pointer"
+                aria-label="返回鏡頭"
               >
-                <FlipHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                <Camera className="h-4 w-4" aria-hidden="true" />
               </button>
-            )}
-
-            {latestCapture && (
+            ) : latestCapture ? (
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
+                className="flex h-8 w-8 items-center justify-center text-white/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] cursor-pointer"
                 aria-label="匯入照片或影片"
-                title="匯入照片或影片"
-                className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-md border border-[#262630] bg-[#131318] text-[#E4E4EA] hover:border-[var(--accent)] cursor-pointer"
               >
-                <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <ImagePlus className="h-4 w-4" aria-hidden="true" />
               </button>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center justify-center">
+            {isRecording && (
+              <div className="flex items-center gap-2 rounded-sm bg-black/75 px-3 py-1 font-mono-tabular text-xs font-semibold text-white">
+                <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
+                <span>{formatRecordingTimer(recordSeconds)}</span>
+              </div>
             )}
+          </div>
+
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+            <PWAInstallButton />
+            <div className="rounded-sm bg-black/40 px-2 py-0.5 font-mono-tabular text-[11px] text-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+              {liveFps} fps
+            </div>
           </div>
         </div>
 
-        {/* 2. Expandable INLINE Settings Panel (sits below viewfinder, ZERO overlap!) */}
-        {openTray !== null && (
+      </main>
+
+      {/* === SOLID BLACK BOTTOM DOCK (param icon, panel, mode bar, shutter row) === */}
+      <footer className="shrink-0 bg-[#0B0B0E] pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+        {/* Expandable Parameter Panel (opens only when tapping the tiny icon) */}
+        {paramsOpen && (
           <BottomDockPanel
-            section={openTray}
+            section="params"
             activePresetId={activePresetId}
             filterSettings={filterSettings}
             frameSettings={frameSettings}
@@ -788,6 +831,15 @@ export default function App() {
             onExportSequence={handleExportSequence}
             onUpdateJitter={handleUpdateJitter}
             onSwapJitterColors={handleSwapJitterColors}
+            onUpdateStrokes={handleUpdateStrokes}
+            onUpdateStrokeLayer={handleUpdateStrokeLayer}
+            onResetStrokeLayers={handleResetStrokeLayers}
+            onRandomizeStrokeColors={handleRandomizeStrokeColors}
+            onUpdatePcb={handleUpdatePcb}
+            onUpdatePcbLayer={handleUpdatePcbLayer}
+            onChangePcbLayerCount={handleChangePcbLayerCount}
+            onUpdatePbn={handleUpdatePbn}
+            onUpdatePbnLayerOverride={handleUpdatePbnLayerOverride}
             onSelectPreset={handleSelectPreset}
             onUpdateFrame={handleUpdateFrame}
             onSavePreset={handleSavePreset}
@@ -795,13 +847,30 @@ export default function App() {
           />
         )}
 
-        {/* 3. Camera Mode Selector Strip */}
+        {/* Tiny borderless parameter icon directly above the mode tabs */}
+        <div className="flex items-center justify-center pt-1.5 pb-0.5">
+          <button
+            type="button"
+            onClick={() => setParamsOpen((prev) => !prev)}
+            aria-label={`${activeModeLabel}參數`}
+            aria-expanded={paramsOpen}
+            className="flex h-7 w-10 items-center justify-center text-white/90 transition-transform hover:text-white active:scale-90 cursor-pointer"
+          >
+            {paramsOpen ? (
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+
+        {/* Scrollable 8-Mode Selector Strip on solid black background */}
         <div
           role="tablist"
           aria-label="濾鏡模式選擇"
-          className="border-t border-[#1D1D25] px-2 pt-1.5"
+          className="no-scrollbar overflow-x-auto px-2 pb-1.5"
         >
-          <div className="no-scrollbar mx-auto flex max-w-lg items-center justify-around gap-1 overflow-x-auto">
+          <div className="mx-auto flex w-max min-w-full items-center justify-center gap-0.5">
             {ENGINE_MODES.map((mode) => {
               const active = filterSettings.mode === mode.id;
               return (
@@ -811,15 +880,15 @@ export default function App() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => handleSwitchMode(mode.id)}
-                  className={`relative flex min-h-[38px] min-w-[56px] shrink-0 items-center justify-center px-3 text-xs font-semibold tracking-wide transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`relative flex min-h-[34px] min-w-[52px] shrink-0 items-center justify-center px-3 text-xs font-semibold tracking-wide transition-colors whitespace-nowrap cursor-pointer ${
                     active
-                      ? 'text-[var(--accent)]'
+                      ? 'text-white'
                       : 'text-[#8C8C99] hover:text-[#E4E4EA]'
                   }`}
                 >
                   <span>{mode.label}</span>
                   {active && (
-                    <span className="absolute right-3 bottom-0 left-3 h-[2px] rounded-full bg-[var(--accent)]" />
+                    <span className="absolute right-3 bottom-0.5 left-3 h-[2px] rounded-full bg-white" />
                   )}
                 </button>
               );
@@ -827,7 +896,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* 4. Primary Shutter Bar */}
+        {/* Primary Shutter Bar */}
         <div className="mx-auto flex max-w-xl items-center justify-between px-5 pt-2 pb-1">
           {/* Left: Gallery preview thumbnail or import */}
           {latestCapture ? (
@@ -859,61 +928,58 @@ export default function App() {
             </button>
           )}
 
-          {/* Center: Big Tactile Shutter Button */}
-          <button
-            type="button"
-            onClick={handlePrimaryShutter}
-            disabled={isCapturing}
-            aria-label={
-              captureMode === 'photo'
-                ? '拍攝照片'
-                : isRecording
-                  ? '停止錄影'
-                  : '開始錄影'
-            }
-            className={`flex h-[66px] w-[66px] items-center justify-center rounded-full border-[3px] p-1.5 transition-transform active:scale-95 cursor-pointer ${
-              captureMode === 'video' ? 'border-rose-500' : 'border-[#F4F4F5]'
-            }`}
-          >
-            {captureMode === 'video' ? (
-              isRecording ? (
-                <Square className="h-6 w-6 fill-rose-500 text-rose-500" />
-              ) : (
-                <span className="h-full w-full rounded-full bg-rose-500" />
-              )
-            ) : (
-              <span
-                className="h-full w-full rounded-full transition-colors"
-                style={{backgroundColor: currentAccent}}
-              />
+          {/* Center: Short-press Photo (white) / Hold 2s Video (red, release stays recording, tap to stop & auto-save) */}
+          <div className="relative flex h-[74px] w-[74px] items-center justify-center">
+            {isHolding && !isRecording && (
+              <svg
+                className="pointer-events-none absolute inset-0 -rotate-90"
+                viewBox="0 0 74 74"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="37"
+                  cy="37"
+                  r="34"
+                  fill="none"
+                  stroke="#F43F5E"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeDasharray="213.628"
+                  className="animate-hold-ring"
+                />
+              </svg>
             )}
-          </button>
+            <button
+              type="button"
+              onPointerDown={handleShutterPointerDown}
+              onPointerUp={handleShutterPointerUp}
+              onPointerCancel={handleShutterPointerUp}
+              onContextMenu={(e) => e.preventDefault()}
+              disabled={isCapturing}
+              aria-label="快門"
+              className={`flex h-[64px] w-[64px] select-none touch-none items-center justify-center rounded-full border-[3px] p-1.5 transition-transform active:scale-95 cursor-pointer ${
+                isRecording ? 'scale-105 border-rose-500' : 'border-white'
+              }`}
+            >
+              <span
+                className={`transition-all duration-150 ${
+                  isRecording
+                    ? 'h-full w-full rounded-full bg-rose-500'
+                    : 'h-full w-full rounded-full bg-white'
+                }`}
+              />
+            </button>
+          </div>
 
-          {/* Right: Photo / Video mode switch */}
+          {/* Right: Front / Rear camera switch */}
           <button
             type="button"
             disabled={isRecording}
-            onClick={() =>
-              setCaptureMode((prev) => (prev === 'photo' ? 'video' : 'photo'))
-            }
-            aria-label="切換拍照或錄影模式"
-            className={`flex h-12 min-w-[48px] flex-col items-center justify-center gap-0.5 rounded-md border px-2 text-[10px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
-              captureMode === 'video'
-                ? 'border-rose-500/70 bg-[#1D1216] text-rose-400'
-                : 'border-[#2A2A34] bg-[#141418] text-[#D4D4DC] hover:border-[var(--accent)]'
-            }`}
+            onClick={handleFlipCamera}
+            aria-label="切換前後鏡頭"
+            className="flex h-12 w-12 items-center justify-center rounded-md border border-[#2A2A34] bg-[#141418] text-[#D4D4DC] transition-transform active:scale-95 hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
           >
-            {captureMode === 'video' ? (
-              <>
-                <Video className="h-4 w-4" aria-hidden="true" />
-                <span>{isRecording ? '錄影中' : '錄影'}</span>
-              </>
-            ) : (
-              <>
-                <Camera className="h-4 w-4" aria-hidden="true" />
-                <span>拍照</span>
-              </>
-            )}
+            <SwitchCamera className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
       </footer>

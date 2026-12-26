@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {Download, MoveHorizontal, Share2, Trash2, X} from 'lucide-react';
 import {CapturedItem} from '../types/camera';
+import {saveMediaBlob} from '../utils/saveMedia';
 
 interface CaptureModalProps {
   items: CapturedItem[];
@@ -24,14 +25,21 @@ export const CaptureModal: React.FC<CaptureModalProps> = ({
 
   const canCompare = activeItem.type === 'photo' && !!activeItem.originalUrl;
 
-  const handleDownload = () => {
-    const a = document.createElement('a');
-    a.href = activeItem.url;
+  const handleDownload = async () => {
     const safePreset = activeItem.presetName.toLowerCase().replace(/\s+/g, '-');
-    a.download = `tau-ascii-${safePreset}-${activeItem.id}.${activeItem.extension}`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    const fileName = `ou-ascii-${safePreset}-${activeItem.id}.${activeItem.extension}`;
+    try {
+      const resp = await fetch(activeItem.url);
+      const blob = await resp.blob();
+      await saveMediaBlob(blob, activeItem.mimeType, fileName);
+    } catch {
+      const a = document.createElement('a');
+      a.href = activeItem.url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
   };
 
   const canShareFile =

@@ -1,4 +1,12 @@
-export type EngineMode = 'char' | 'pixel' | 'threshold' | 'dither' | 'jitter';
+export type EngineMode =
+  | 'char'
+  | 'pixel'
+  | 'threshold'
+  | 'dither'
+  | 'jitter'
+  | 'strokes'
+  | 'pcb'
+  | 'pbn';
 
 export type AspectRatioMode = 'auto' | '9:16' | '4:5' | '1:1' | '16:9';
 
@@ -90,12 +98,93 @@ export interface JitterSettings {
   dithering: number;
 }
 
+export interface StrokeLayerConfig {
+  /** Luminance upper threshold (0 - 255) */
+  threshold: number;
+  /** Layer fill color */
+  fill: string;
+  /** Layer edge stroke color */
+  stroke: string;
+}
+
+export interface LayeredStrokesSettings {
+  /** Number of active layers (1 - 10, default 3) */
+  layerCount: number;
+  /** Edge detection width in pixels (1 - 8, default 1) */
+  lineWidth: number;
+  /** Up to 10 customizable layers */
+  layers: StrokeLayerConfig[];
+}
+
+export interface PcbLayerConfig {
+  /** Trace width in pixels (1 - 15) */
+  width: number;
+  /** Brightness minimum threshold (10 - 250) */
+  threshold: number;
+  /** Trace & pad color */
+  color: string;
+}
+
+export interface PcbSettings {
+  /** Grid cell size in pixels (10 - 40, default 16) */
+  unitSize: number;
+  /** Pad scale multiplier (0.5 - 2.0, default 1.3) */
+  padScale: number;
+  /** PCB board background color (default #0a0a0a) */
+  boardColor: string;
+  /** Active layer tier count (2 - 6, default 4) */
+  layerCount: number;
+  /** Up to 6 PCB layers */
+  layers: PcbLayerConfig[];
+}
+
+export type PbnFontFamily =
+  | 'Helvetica, Arial, sans-serif'
+  | "'Courier New', monospace"
+  | 'Impact, sans-serif'
+  | 'cursive';
+
+export interface PbnLayerOverride {
+  /** Optional custom fill color overriding quantized centroid */
+  color?: string;
+  /** Custom label text (defaults to "1", "2", ...) */
+  label?: string;
+  /** Whether to fill this layer region */
+  fill?: boolean;
+}
+
+export interface PbnSettings {
+  /** Number of quantized color clusters (2 - 16, default 8) */
+  colors: number;
+  /** Minimum region area threshold (50 = high detail, 200 = balanced, 500 = blocky) */
+  minArea: number;
+  /** Contour stroke width (0 - 5, default 1) */
+  strokeWidth: number;
+  /** Contour stroke color (default #333333) */
+  strokeColor: string;
+  /** Label font family */
+  font: PbnFontFamily;
+  /** Label text size multiplier (0.5 - 3.0, default 1.0) */
+  textScale: number;
+  /** Label text color (default #333333) */
+  textColor: string;
+  /** Canvas background color (default #ffffff) */
+  bgColor: string;
+  /** Global fill toggle when no per-layer override is set */
+  fillAll: boolean;
+  /** Optional per-layer overrides indexed 0..15 (sorted dark to light) */
+  layerOverrides: PbnLayerOverride[];
+}
+
 export interface FilterSettings {
   mode: EngineMode;
   asciiPixel: AsciiPixelSettings;
   threshold: ThresholdSettings;
   dither: DitherSettings;
   jitter: JitterSettings;
+  strokes: LayeredStrokesSettings;
+  pcb: PcbSettings;
+  pbn: PbnSettings;
 }
 
 export interface FrameSettings {

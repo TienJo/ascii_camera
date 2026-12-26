@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PBN GENERATOR // PRO MAX</title>
+    <style>
+        :root {
+            --bg-canvas: #f4f4f4;
+            --panel-face: #d0d0d0;
+            --c-cyan: #009FE3;
+            --c-magenta: #E6007E;
+            --c-yellow: #FFF200;
+            --c-green: #009640;
+            --c-black: #2b2b2b;
+            --shadow-hard: 3px 3px 0px rgba(0,0,0,0.15);
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            background-color: var(--bg-canvas);
+            margin: 0;
+            height: 100vh;
+            display: flex;
+            overflow: hidden;
+            color: var(--c-black);
+        }
+
+        /* --- 左側控制面板 --- */
+        .sidebar {
+            width: 380px;
+            background-color: var(--panel-face);
+            border-right: 4px solid white;
+            display: flex;
+            flex-direction: column;
+            padding: 25px;
+            gap: 20px;
+            overflow-y: auto;
+            position: relative;
+            box-shadow: 10px 0 20px rgba(0,0,0,0.05);
+            z-index: 10;
+        }
+
+        /* 裝飾釘子 */
+        .sidebar::before, .sidebar::after {
+            content: ''; position: absolute; top: 10px; width: 12px; height: 12px;
+            background: #fff; border-radius: 50%; border: 2px solid #999;
+            box-shadow: inset 1px 1px 2px rgba(0,0,0,0.2);
+        }
+        .sidebar::before { left: 10px; }
+        .sidebar::after { right: 10px; }
+
+        .brand {
+            font-weight: 900; font-size: 24px; text-transform: uppercase;
+            letter-spacing: -1px; border-bottom: 4px solid var(--c-magenta);
+            padding-bottom: 10px; margin-top: 10px; display: flex; align-items: center; justify-content: space-between;
+        }
+        .brand span { font-size: 10px; background: var(--c-black); color: #fff; padding: 2px 6px; border-radius: 4px; }
+
+        /* 模組卡片 */
+        .module {
+            background: #e6e6e6; border: 2px solid #fff; border-radius: 15px;
+            padding: 15px; position: relative; box-shadow: inset 2px 2px 5px rgba(0,0,0,0.05);
+        }
+
+        .module-label {
+            font-size: 10px; font-weight: 800; text-transform: uppercase; color: #666;
+            margin-bottom: 8px; display: flex; align-items: center; gap: 5px;
+        }
+        .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+        /* 上傳 */
+        .upload-slot {
+            background: #fff; border: 2px dashed #999; border-radius: 8px;
+            padding: 20px; text-align: center; cursor: pointer; transition: 0.2s;
+        }
+        .upload-slot:hover { border-color: var(--c-cyan); color: var(--c-cyan); background: #f0fbff; }
+        .upload-slot input { display: none; }
+
+        /* 滑塊 */
+        input[type="range"] { width: 100%; -webkit-appearance: none; background: transparent; cursor: pointer; }
+        input[type="range"]::-webkit-slider-runnable-track { background: #999; height: 6px; border-radius: 3px; }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none; background: var(--c-yellow); border: 2px solid #fff;
+            height: 18px; width: 18px; border-radius: 50%; margin-top: -6px; box-shadow: 1px 1px 3px rgba(0,0,0,0.2);
+        }
+
+        select { width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #bbb; background: #fff; font-weight: bold; font-size: 11px; }
+
+        /* 按鈕 */
+        .btn {
+            width: 100%; padding: 12px; border: none; border-radius: 30px;
+            font-weight: 900; font-size: 14px; text-transform: uppercase;
+            cursor: pointer; transition: transform 0.1s;
+            box-shadow: var(--shadow-hard); display: flex; align-items: center; justify-content: center; gap: 8px;
+        }
+        .btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0px rgba(0,0,0,0.15); }
+        .btn:disabled { background: #bbb; color: #888; cursor: not-allowed; box-shadow: none; }
+        .btn-gen { background: var(--c-green); color: white; margin-top: 10px; }
+        .btn-dl { background: var(--c-cyan); color: white; margin-top: 20px; }
+
+        /* 圖層列表 */
+        .layer-grid { display: flex; flex-direction: column; gap: 6px; max-height: 250px; overflow-y: auto; padding-right: 5px; }
+        .layer-row {
+            display: grid; grid-template-columns: 20px 30px 1fr 20px; gap: 8px;
+            align-items: center; background: #fff; padding: 6px; border-radius: 6px; border: 1px solid #ccc;
+        }
+        .layer-row input[type="text"] { width: 100%; border: 1px solid #ddd; border-radius: 4px; text-align: center; font-weight: bold; color: var(--c-magenta); }
+        .layer-row input[type="color"] { border: none; width: 100%; height: 20px; padding: 0; background: none; cursor: pointer; }
+
+        /* 裝飾條 */
+        .deco-strip { margin-top: auto; display: flex; justify-content: center; gap: 8px; }
+        .deco-circle { width: 20px; height: 20px; border-radius: 50%; border: 2px solid white; }
+
+        /* --- 右側畫布 --- */
+        .main {
+            flex: 1; position: relative;
+            background-image: radial-gradient(#ccc 2px, transparent 2px);
+            background-size: 30px 30px;
+            display: flex; justify-content: center; align-items: center;
+            overflow: hidden;
+        }
+
+        .canvas-frame {
+            background: white; padding: 10px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+            border-radius: 4px; transition: transform 0.1s;
+        }
+        canvas { display: block; background: #fff; }
+
+        /* 縮放工具 */
+        .zoom-cluster { position: absolute; top: 30px; right: 30px; display: flex; gap: 10px; z-index: 20; }
+        .zoom-btn {
+            width: 40px; height: 40px; border-radius: 50%; border: 3px solid white; background: var(--panel-face);
+            font-weight: 900; font-size: 18px; color: #555; cursor: pointer; box-shadow: var(--shadow-hard);
+            display: flex; align-items: center; justify-content: center;
+        }
+        .zoom-btn:hover { background: #fff; color: var(--c-cyan); }
+
+        /* Loading */
+        #loader {
+            position: fixed; inset: 0; background: rgba(255,255,255,0.9); z-index: 999;
+            display: none; flex-direction: column; justify-content: center; align-items: center;
+        }
+        .loader-icon {
+            width: 50px; height: 50px; border: 5px solid #eee; border-top-color: var(--c-magenta);
+            border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 15px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .hidden-ui { opacity: 0.5; pointer-events: none; filter: grayscale(1); transition: 0.3s; }
+        
+        .control-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+        label { font-size: 9px; font-weight: 800; display: block; margin-bottom: 4px; color: #555; }
+
+    </style>
+</head>
+<body>
+
+    <!-- Loading Screen -->
+    <div id="loader">
+        <div class="loader-icon"></div>
+        <div style="font-weight:900; color:#555; letter-spacing:1px;">PROCESSING DATA...</div>
+    </div>
+
+    <!-- Sidebar -->
+    <aside class="sidebar">
+        <div class="brand">PBN // MAKER <span>MAX</span></div>
+
+        <!-- 1. Input -->
+        <div class="module">
+            <div class="module-label"><span class="dot" style="background:var(--c-cyan)"></span> SOURCE INPUT</div>
+            <label class="upload-slot">
+                <input type="file" id="fileInput" accept="image/*">
+                <span id="fileName" style="font-weight:bold; font-size:12px; color:#555;">+ UPLOAD IMAGE</span>
+            </label>
+        </div>
+
+        <!-- 2. Settings -->
+        <div class="module">
+            <div class="module-label"><span class="dot" style="background:var(--c-yellow)"></span> PARAMETERS</div>
+            <div style="display:flex; justify-content:space-between; margin-bottom:5px; font-size:11px; font-weight:bold;">
+                <span>COLORS</span> <span id="kVal" style="color:var(--c-magenta)">8</span>
+            </div>
+            <input type="range" id="kNum" min="2" max="16" value="8" oninput="document.getElementById('kVal').innerText=this.value">
+            
+            <div style="margin-top:12px; margin-bottom:5px; font-size:11px; font-weight:bold;">DETAIL THRESHOLD</div>
+            <select id="minArea">
+                <option value="50">HIGH (RETAIN DOTS)</option>
+                <option value="200" selected>BALANCED</option>
+                <option value="500">LOW (BLOCKY)</option>
+            </select>
+            <button id="genBtn" class="btn btn-gen" disabled onclick="runAlgo()">GENERATE VECTOR</button>
+        </div>
+
+        <!-- 3. Editing -->
+        <div id="controls" class="hidden-ui" style="display:flex; flex-direction:column; gap:20px;">
+            
+            <!-- Layers -->
+            <div class="module">
+                <div class="module-label"><span class="dot" style="background:var(--c-magenta)"></span> LAYER PATCH BAY</div>
+                <div style="font-size:9px; font-weight:bold; color:#888; margin-bottom:5px; display:grid; grid-template-columns: 20px 30px 1fr 20px; gap:8px;">
+                    <div style="text-align:center">ON</div><div>HEX</div><div>LABEL</div><div>ID</div>
+                </div>
+                <div id="layerList" class="layer-grid"></div>
+            </div>
+
+            <!-- Global Style -->
+            <div class="module">
+                <div class="module-label"><span class="dot" style="background:var(--c-green)"></span> GLOBAL STYLE</div>
+                
+                <div class="control-row">
+                    <div>
+                        <label>STROKE WIDTH</label>
+                        <input type="range" id="strokeW" min="0" max="5" value="1" oninput="draw()">
+                    </div>
+                    <div>
+                        <label>STROKE COLOR</label>
+                        <input type="color" id="strokeC" value="#333333" style="width:100%; height:20px; border:none; padding:0;" oninput="draw()">
+                    </div>
+                </div>
+
+                <div style="margin-top:10px;">
+                    <label>FONT FAMILY</label>
+                    <select id="font" onchange="draw()">
+                        <option value="Helvetica, Arial, sans-serif">HELVETICA / ARIAL</option>
+                        <option value="'Courier New', monospace">COURIER (MONO)</option>
+                        <option value="Impact, sans-serif">IMPACT</option>
+                        <option value="cursive">HANDWRITTEN</option>
+                    </select>
+                </div>
+
+                <!-- New: Text Size Slider -->
+                <div class="control-row">
+                    <div>
+                        <label>TEXT SIZE</label>
+                        <input type="range" id="textS" min="0.5" max="3.0" step="0.1" value="1.0" oninput="draw()">
+                    </div>
+                    <div>
+                        <label>TEXT COLOR</label>
+                        <input type="color" id="textC" value="#333333" style="width:100%; height:20px; border:none; padding:0;" oninput="draw()">
+                    </div>
+                </div>
+
+                <div style="margin-top:10px;">
+                    <label>BACKGROUND COLOR</label>
+                    <input type="color" id="bgC" value="#ffffff" style="width:100%; height:25px; border:none; padding:0;" oninput="draw()">
+                </div>
+            </div>
+
+            <button class="btn btn-dl" onclick="downloadImg()">DOWNLOAD PNG</button>
+        </div>
+
+        <div class="deco-strip">
+            <div class="deco-circle" style="background:var(--c-cyan)"></div>
+            <div class="deco-circle" style="background:var(--c-magenta)"></div>
+            <div class="deco-circle" style="background:var(--c-yellow)"></div>
+            <div class="deco-circle" style="background:var(--c-black)"></div>
+        </div>
+    </aside>
+
+    <!-- Main View -->
+    <main class="main">
+        <div class="zoom-cluster">
+            <div class="zoom-btn" onclick="zoomOut()">-</div>
+            <div class="zoom-btn" onclick="resetZoom()">R</div>
+            <div class="zoom-btn" onclick="zoomIn()">+</div>
+        </div>
+        <div id="canvasWrapper" class="canvas-frame">
+            <canvas id="canvas"></canvas>
+        </div>
+    </main>
+
+    <!-- OpenCV -->
+    <script async src="https://docs.opencv.org/4.x/opencv.js" onload="onReady()"></script>
+
+    <script>
+        let img = new Image();
+        let state = {
+            contoursVec: [], meta: [], labels: [],      
+            w: 0, h: 0, scale: 1
+        };
+
+        function onReady() { document.getElementById('genBtn').disabled = false; }
+
+        document.getElementById('fileInput').addEventListener('change', e => {
+            if(e.target.files[0]) {
+                img.src = URL.createObjectURL(e.target.files[0]);
+                document.getElementById('fileName').innerText = e.target.files[0].name.toUpperCase();
+                document.getElementById('controls').classList.add('hidden-ui');
+            }
+        });
+
+        function runAlgo() {
+            if(!img.src) return alert("Please upload an image first.");
+            document.getElementById('loader').style.display = 'flex';
+            setTimeout(() => {
+                try {
+                    process(); buildUI(); draw();
+                    document.getElementById('controls').classList.remove('hidden-ui');
+                    resetZoom();
+                } catch(e) { console.error(e); alert("Error processing image."); }
+                document.getElementById('loader').style.display = 'none';
+            }, 100);
+        }
+
+        function process() {
+            state.contoursVec.forEach(v => v.delete());
+            state.contoursVec = []; state.meta = []; state.labels = [];
+
+            let src = cv.imread(img);
+            let max = 1500;
+            if(Math.max(src.cols, src.rows) > max) {
+                let s = max / Math.max(src.cols, src.rows);
+                cv.resize(src, src, new cv.Size(src.cols*s, src.rows*s));
+            }
+            state.w = src.cols; state.h = src.rows;
+
+            cv.cvtColor(src, src, cv.COLOR_RGBA2RGB);
+            cv.medianBlur(src, src, 5);
+
+            let k = parseInt(document.getElementById('kNum').value);
+            let sample = new cv.Mat(src.rows * src.cols, 3, cv.CV_32F);
+            for(let i=0; i<src.rows*src.cols; i++) {
+                sample.data32F[i*3] = src.data[i*3];
+                sample.data32F[i*3+1] = src.data[i*3+1];
+                sample.data32F[i*3+2] = src.data[i*3+2];
+            }
+            
+            let labels = new cv.Mat();
+            let centers = new cv.Mat();
+            let term = new cv.TermCriteria(cv.TERM_CRITERIA_EPS + cv.TERM_CRITERIA_MAX_ITER, 10, 1.0);
+            cv.kmeans(sample, k, labels, term, 1, cv.KMEANS_PP_CENTERS, centers);
+
+            let minArea = parseInt(document.getElementById('minArea').value);
+
+            for(let i=0; i<k; i++) {
+                let r = centers.data32F[i*3], g = centers.data32F[i*3+1], b = centers.data32F[i*3+2];
+                let mask = new cv.Mat(src.rows, src.cols, cv.CV_8UC1);
+                for(let row=0; row<src.rows; row++) {
+                    for(let col=0; col<src.cols; col++) {
+                        mask.ucharPtr(row,col)[0] = (labels.data32S[row*src.cols+col] === i) ? 255 : 0;
+                    }
+                }
+
+                let contours = new cv.MatVector();
+                let hierarchy = new cv.Mat();
+                cv.findContours(mask, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+                let validContours = new cv.MatVector();
+                for(let j=0; j<contours.size(); j++) {
+                    let cnt = contours.get(j);
+                    if(cv.contourArea(cnt) > minArea) {
+                        validContours.push_back(cnt);
+                        let M = cv.moments(cnt);
+                        if(M.m00 !== 0) state.labels.push({ x: M.m10/M.m00, y: M.m01/M.m00, id: i });
+                    }
+                    cnt.delete();
+                }
+
+                state.contoursVec.push(validContours);
+                state.meta.push({ color: rgbToHex(r,g,b), label: (i+1).toString(), fill: false });
+                mask.delete(); contours.delete(); hierarchy.delete();
+            }
+            src.delete(); sample.delete(); labels.delete(); centers.delete();
+        }
+
+        function buildUI() {
+            let div = document.getElementById('layerList'); div.innerHTML = '';
+            state.meta.forEach((m, i) => {
+                let row = document.createElement('div'); row.className = 'layer-row';
+                let chk = document.createElement('input'); chk.type='checkbox'; chk.checked = m.fill;
+                chk.onchange = e => { state.meta[i].fill = e.target.checked; draw(); };
+
+                let col = document.createElement('input'); col.type='color'; col.value = m.color;
+                col.oninput = e => { state.meta[i].color = e.target.value; state.meta[i].fill = true; chk.checked = true; draw(); };
+
+                let txt = document.createElement('input'); txt.type='text'; txt.value = m.label;
+                txt.oninput = e => { state.meta[i].label = e.target.value; draw(); };
+
+                let idx = document.createElement('span'); idx.innerText = i+1; idx.style.fontSize='10px'; idx.style.color='#999'; idx.style.textAlign='center';
+                row.append(chk, col, txt, idx); div.append(row);
+            });
+        }
+
+        function draw() {
+            let canvas = document.getElementById('canvas');
+            canvas.width = state.w; canvas.height = state.h;
+            let ctx = canvas.getContext('2d');
+
+            let bg = document.getElementById('bgC').value;
+            let bgRGB = hexToRgb(bg);
+            let dst = new cv.Mat(state.h, state.w, cv.CV_8UC4, new cv.Scalar(bgRGB.r, bgRGB.g, bgRGB.b, 255));
+
+            let sW = parseInt(document.getElementById('strokeW').value);
+            let sC = hexToRgb(document.getElementById('strokeC').value);
+            let sColor = new cv.Scalar(sC.r, sC.g, sC.b, 255);
+
+            state.meta.forEach((m, i) => {
+                let contours = state.contoursVec[i];
+                if(!contours) return;
+                if(m.fill) {
+                    let c = hexToRgb(m.color);
+                    cv.drawContours(dst, contours, -1, new cv.Scalar(c.r, c.g, c.b, 255), -1);
+                }
+                if(sW > 0) cv.drawContours(dst, contours, -1, sColor, sW, cv.LINE_AA);
+            });
+
+            cv.imshow('canvas', dst); dst.delete();
+
+            // Typography
+            let fontName = document.getElementById('font').value;
+            let fontCol = document.getElementById('textC').value;
+            let fontScale = parseFloat(document.getElementById('textS').value); // 獲取縮放倍率
+            
+            let baseS = Math.max(10, state.w / 110); // 基礎大小
+            let finalS = baseS * fontScale; // 計算最終大小
+
+            ctx.font = `bold ${finalS}px ${fontName}`;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillStyle = fontCol; ctx.strokeStyle = bg; ctx.lineWidth = 3;
+
+            state.labels.forEach(l => {
+                let txt = state.meta[l.id].label;
+                if(txt) {
+                    if(sW > 0 || state.meta[l.id].fill) ctx.strokeText(txt, l.x, l.y);
+                    ctx.fillText(txt, l.x, l.y);
+                }
+            });
+        }
+
+        function hexToRgb(hex) {
+            let r=0,g=0,b=0;
+            if(hex.length==4){r=parseInt(hex[1]+hex[1],16);g=parseInt(hex[2]+hex[2],16);b=parseInt(hex[3]+hex[3],16);}
+            else if(hex.length==7){r=parseInt(hex.substr(1,2),16);g=parseInt(hex.substr(3,2),16);b=parseInt(hex.substr(5,2),16);}
+            return {r,g,b};
+        }
+        function rgbToHex(r,g,b) { return "#" + ((1 << 24) + (Math.round(r) << 16) + (Math.round(g) << 8) + Math.round(b)).toString(16).slice(1); }
+        function downloadImg() {
+            let a = document.createElement('a'); a.download = 'pbn_pro.png';
+            a.href = document.getElementById('canvas').toDataURL(); a.click();
+        }
+
+        function zoomIn() { if(state.scale < 5) { state.scale += 0.2; updateZoom(); }}
+        function zoomOut() { if(state.scale > 0.2) { state.scale -= 0.2; updateZoom(); }}
+        function updateZoom() { document.getElementById('canvasWrapper').style.transform = `scale(${state.scale})`; }
+        function resetZoom() {
+            if(state.w > 0) {
+                const parent = document.querySelector('.main');
+                const ratio = Math.min((parent.offsetWidth-100)/state.w, (parent.offsetHeight-100)/state.h);
+                state.scale = Math.min(ratio, 1);
+                updateZoom();
+            }
+        }
+    </script>
+</body>
+</html>

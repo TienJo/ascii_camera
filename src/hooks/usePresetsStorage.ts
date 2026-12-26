@@ -12,7 +12,7 @@ function isValidV3Preset(item: unknown): item is FilterPreset {
     p.id &&
       p.name &&
       p.settings &&
-      ['char', 'pixel', 'threshold', 'dither', 'jitter'].includes(
+      ['char', 'pixel', 'threshold', 'dither', 'jitter', 'strokes', 'pcb', 'pbn'].includes(
         p.settings.mode
       ) &&
       p.settings.asciiPixel &&
@@ -29,6 +29,9 @@ const MODE_LABELS: Record<FilterSettings['mode'], string> = {
   threshold: '閾值自訂',
   dither: '點陣自訂',
   jitter: '流體自訂',
+  strokes: '描邊自訂',
+  pcb: '電路自訂',
+  pbn: '填色自訂',
 };
 
 export function usePresetsStorage() {

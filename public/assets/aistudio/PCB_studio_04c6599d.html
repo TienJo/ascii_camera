@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NEXT_GEN // PCB_STUDIO_FIXED</title>
+    <style>
+        :root {
+            --bg-color: #080808;
+            --panel-bg: #111111;
+            --ui-text: #dddddd;
+            --accent-color: #00ffcc; 
+            --border-color: #333;
+            --font-main: 'Courier New', Courier, monospace;
+        }
+
+        * { box-sizing: border-box; user-select: none; }
+
+        body {
+            margin: 0; padding: 0;
+            background-color: var(--bg-color);
+            color: var(--ui-text);
+            font-family: var(--font-main);
+            height: 100vh;
+            display: flex;
+            cursor: crosshair;
+            overflow: hidden;
+        }
+
+        /* 左側控制面板 */
+        #sidebar {
+            width: 360px;
+            height: 100%;
+            border-right: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            background: var(--panel-bg);
+            z-index: 10;
+        }
+
+        .brand-box {
+            padding: 15px;
+            border-bottom: 1px solid var(--border-color);
+            font-size: 18px;
+            font-weight: bold;
+            color: #fff;
+            letter-spacing: 1px;
+        }
+        .brand-box span { color: var(--accent-color); }
+
+        .scroll-area {
+            flex-grow: 1;
+            overflow-y: auto;
+            padding: 0;
+        }
+
+        /* 區塊標題 */
+        .section-title {
+            background: #1a1a1a;
+            padding: 8px 15px;
+            font-size: 11px;
+            color: #888;
+            border-bottom: 1px solid #222;
+            border-top: 1px solid #222;
+            letter-spacing: 1px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .control-block { padding: 15px; }
+
+        /* 通用輸入項 */
+        .control-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            gap: 10px;
+        }
+        
+        label { font-size: 11px; color: #aaa; text-transform: uppercase; }
+        
+        /* 滑桿樣式 */
+        input[type="range"] {
+            -webkit-appearance: none; background: transparent; width: 100%;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            width: 100%; height: 2px; background: #444;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none; height: 12px; width: 12px;
+            background: var(--ui-text); margin-top: -5px; cursor: pointer; border: 1px solid #000;
+        }
+
+        input[type="color"] {
+            -webkit-appearance: none; border: 1px solid #444;
+            width: 40px; height: 20px; padding: 0; background: none; cursor: pointer;
+        }
+
+        select {
+            background: #000; color: var(--accent-color); border: 1px solid #444;
+            padding: 2px 5px; font-family: var(--font-main); font-size: 11px; cursor: pointer;
+        }
+
+        /* 階層卡片樣式 */
+        .tier-card {
+            background: #161616;
+            border: 1px solid #2a2a2a;
+            padding: 10px;
+            margin: 0 10px 10px 10px;
+            position: relative;
+        }
+        .tier-header {
+            display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 11px; font-weight: bold;
+        }
+        .tier-controls {
+            display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+        }
+        .mini-control label { display: block; font-size: 9px; margin-bottom: 2px; color: #666; }
+
+        /* 按鈕 */
+        .btn {
+            background: transparent; border: 1px solid #444; color: var(--ui-text);
+            padding: 12px; margin: 15px; text-transform: uppercase; cursor: pointer;
+            font-family: var(--font-main); font-size: 12px; transition: 0.2s; text-align: center;
+        }
+        .btn:hover { background: var(--ui-text); color: #000; }
+        
+        /* 特別強調上傳按鈕 */
+        .btn-upload { 
+            margin: 10px 15px; 
+            display: block; 
+            background: rgba(255, 255, 255, 0.05);
+            border-style: dashed;
+        }
+        .btn-upload:hover {
+            background: var(--ui-text);
+            color: #000;
+            border-style: solid;
+        }
+        
+        #fileInput { display: none; }
+
+        /* 畫布區 */
+        #viewport {
+            flex-grow: 1; position: relative; background: #050505;
+            display: flex; align-items: center; justify-content: center;
+            overflow: hidden;
+            background-image: radial-gradient(#1c1c1c 1px, transparent 0);
+            background-size: 20px 20px;
+        }
+        #canvas-container {
+            box-shadow: 0 0 60px rgba(0,0,0,1);
+            border: 1px solid #222;
+            transition: transform 0.1s ease;
+        }
+        
+        #loading {
+            position: absolute; inset: 0; background: rgba(0,0,0,0.9);
+            color: var(--accent-color); display: none; z-index: 50;
+            flex-direction: column; align-items: center; justify-content: center;
+            font-size: 12px; letter-spacing: 2px;
+        }
+
+        #zoom-controls {
+            position: absolute; bottom: 20px; right: 20px; display: flex; gap: 5px;
+            background: #000; padding: 5px; border: 1px solid #333;
+        }
+        .zoom-btn {
+            width: 25px; height: 25px; background: #111; border: 1px solid #333; color: #fff; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="sidebar">
+        <div class="brand-box">PCB_STUDIO <span>FIXED</span></div>
+        
+        <!-- 這裡按鈕 ID 改為 uploadTriggerBtn -->
+        <button class="btn btn-upload" id="uploadTriggerBtn">[+] LOAD IMAGE</button>
+        <input type="file" id="fileInput" accept="image/*">
+
+        <div class="scroll-area">
+            <div class="section-title">GLOBAL SETTINGS</div>
+            <div class="control-block">
+                <div class="control-row">
+                    <label>Grid Size</label>
+                    <input type="range" id="unitSize" min="10" max="40" value="16">
+                    <span id="val-sz" style="font-size:10px; width:20px">16</span>
+                </div>
+                <div class="control-row">
+                    <label>Pad Scale</label>
+                    <input type="range" id="padScale" min="0.5" max="2.0" step="0.1" value="1.3">
+                    <span id="val-ps" style="font-size:10px; width:20px">1.3</span>
+                </div>
+                <div class="control-row">
+                    <label>Board Color</label>
+                    <input type="color" id="boardColor" value="#0a0a0a">
+                </div>
+            </div>
+
+            <div class="section-title">
+                LAYERS
+                <select id="layerCountSelector">
+                    <option value="2">2 Tiers</option>
+                    <option value="3">3 Tiers</option>
+                    <option value="4" selected>4 Tiers</option>
+                    <option value="5">5 Tiers</option>
+                    <option value="6">6 Tiers</option>
+                </select>
+            </div>
+            
+            <div id="layersContainer" style="padding-top: 10px;"></div>
+        </div>
+
+        <button class="btn" id="saveBtn" style="border-color: var(--accent-color); color:var(--accent-color)">>> EXPORT PNG</button>
+    </div>
+
+    <div id="viewport">
+        <div id="canvas-container">
+            <canvas id="outputCanvas"></canvas>
+        </div>
+        
+        <div id="zoom-controls">
+            <button class="zoom-btn" id="zoomOut">-</button>
+            <button class="zoom-btn" id="zoomIn">+</button>
+        </div>
+        
+        <div id="loading">PROCESSING DATA...</div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            console.log("System Initialized");
+
+            // --- Variables ---
+            const MAX_LAYERS = 6;
+            let activeLayers = 4;
+            let img = new Image();
+            let isLoaded = false;
+            let scale = 0.9;
+            let layerConfig = [];
+
+            // --- DOM Elements ---
+            const canvas = document.getElementById('outputCanvas');
+            const ctx = canvas.getContext('2d');
+            const container = document.getElementById('canvas-container');
+            const layersContainer = document.getElementById('layersContainer');
+            const layerSelector = document.getElementById('layerCountSelector');
+            const loading = document.getElementById('loading');
+            
+            // Input Elements
+            const fileInput = document.getElementById('fileInput');
+            const uploadBtn = document.getElementById('uploadTriggerBtn');
+            const unitSizeInput = document.getElementById('unitSize');
+            const padScaleInput = document.getElementById('padScale');
+            const boardColorInput = document.getElementById('boardColor');
+
+            // Defaults
+            const DEFAULT_COLORS = ['#ffffff', '#cccccc', '#999999', '#666666', '#444444', '#222222'];
+            const DEFAULT_WIDTHS = [8, 6, 4, 3, 2, 1];
+
+            // --- 1. FILE UPLOAD FIX ---
+            // 明確綁定點擊事件
+            uploadBtn.addEventListener('click', () => {
+                fileInput.click();
+            });
+
+            // 處理檔案選取
+            fileInput.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+
+                console.log("File selected:", file.name);
+                loading.style.display = 'flex';
+                loading.innerText = "LOADING IMAGE...";
+
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                    img.onload = () => {
+                        console.log("Image Loaded Successfully");
+                        isLoaded = true;
+                        scale = 0.8; 
+                        updateZoom();
+                        canvas.width = img.width;
+                        canvas.height = img.height;
+                        requestRender();
+                    };
+                    img.src = ev.target.result;
+                };
+                reader.readAsDataURL(file);
+            });
+
+            // --- Initialization ---
+            canvas.width = 700; canvas.height = 500;
+            ctx.fillStyle = '#111'; ctx.fillRect(0,0,700,500);
+            ctx.fillStyle = '#555'; ctx.font = '16px Courier New';
+            ctx.fillText('CLICK [LOAD IMAGE] TO START', 220, 250);
+            
+            initLayerConfig(activeLayers);
+            renderLayerControls();
+
+            // --- Layer Logic ---
+            function initLayerConfig(count) {
+                layerConfig = [];
+                const step = Math.floor(255 / (count + 1));
+                for (let i = 0; i < count; i++) {
+                    const threshold = 255 - ((i + 1) * step);
+                    layerConfig.push({
+                        id: i,
+                        color: DEFAULT_COLORS[i % DEFAULT_COLORS.length],
+                        width: DEFAULT_WIDTHS[i % DEFAULT_WIDTHS.length],
+                        threshold: threshold
+                    });
+                }
+            }
+
+            function renderLayerControls() {
+                layersContainer.innerHTML = '';
+                layerConfig.forEach((layer, index) => {
+                    const div = document.createElement('div');
+                    div.className = 'tier-card';
+                    div.style.borderLeft = `3px solid ${layer.color}`;
+                    div.innerHTML = `
+                        <div class="tier-header">
+                            <span>L${index+1}</span>
+                            <span id="val-th-${index}">${layer.threshold}</span>
+                        </div>
+                        <div class="tier-controls">
+                            <div class="mini-control">
+                                <label>WIDTH</label>
+                                <input type="range" min="1" max="15" value="${layer.width}" 
+                                    data-idx="${index}" data-key="width" class="layer-input">
+                            </div>
+                            <div class="mini-control">
+                                <label>THRESH</label>
+                                <input type="range" min="10" max="250" value="${layer.threshold}" 
+                                    data-idx="${index}" data-key="threshold" class="layer-input">
+                            </div>
+                            <div class="mini-control" style="grid-column: span 2; display:flex; align-items:center; justify-content:space-between; margin-top:5px;">
+                                <label>COLOR</label>
+                                <input type="color" value="${layer.color}" 
+                                    data-idx="${index}" data-key="color" class="layer-input">
+                            </div>
+                        </div>
+                    `;
+                    layersContainer.appendChild(div);
+                });
+
+                // Attach events to new inputs
+                document.querySelectorAll('.layer-input').forEach(input => {
+                    input.addEventListener('input', (e) => {
+                        const idx = parseInt(e.target.dataset.idx);
+                        const key = e.target.dataset.key;
+                        let val = e.target.value;
+                        
+                        if(key === 'width' || key === 'threshold') val = parseInt(val);
+                        layerConfig[idx][key] = val;
+
+                        if (key === 'threshold') document.getElementById(`val-th-${idx}`).innerText = val;
+                        if (key === 'color') e.target.closest('.tier-card').style.borderLeft = `3px solid ${val}`;
+
+                        requestRender();
+                    });
+                });
+            }
+
+            // --- Global Events ---
+            layerSelector.addEventListener('change', (e) => {
+                activeLayers = parseInt(e.target.value);
+                initLayerConfig(activeLayers);
+                renderLayerControls();
+                if(isLoaded) requestRender();
+            });
+
+            unitSizeInput.addEventListener('input', (e) => {
+                document.getElementById('val-sz').innerText = e.target.value;
+                requestRender();
+            });
+            padScaleInput.addEventListener('input', (e) => {
+                document.getElementById('val-ps').innerText = e.target.value;
+                requestRender();
+            });
+            boardColorInput.addEventListener('input', requestRender);
+
+            // --- Render Engine ---
+            let renderTimeout;
+            function requestRender() {
+                if (!isLoaded) return;
+                loading.style.display = 'flex';
+                loading.innerText = "PROCESSING...";
+                if(renderTimeout) clearTimeout(renderTimeout);
+                renderTimeout = setTimeout(renderCanvas, 40);
+            }
+
+            function renderCanvas() {
+                const gridSize = parseInt(unitSizeInput.value);
+                const padScale = parseFloat(padScaleInput.value);
+                const bg = boardColorInput.value;
+
+                // Temp Context setup
+                const tempCanvas = document.createElement('canvas');
+                tempCanvas.width = img.width; tempCanvas.height = img.height;
+                const tempCtx = tempCanvas.getContext('2d');
+                tempCtx.drawImage(img, 0, 0);
+
+                // Clear
+                ctx.fillStyle = bg;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                // Analyze Grid
+                const cols = Math.ceil(canvas.width / gridSize);
+                const rows = Math.ceil(canvas.height / gridSize);
+                const grid = [];
+
+                for (let y = 0; y < rows; y++) {
+                    grid[y] = [];
+                    for (let x = 0; x < cols; x++) {
+                        const gx = x * gridSize; const gy = y * gridSize;
+                        if (gx >= canvas.width || gy >= canvas.height) { grid[y][x] = 0; continue; }
+                        const p = tempCtx.getImageData(gx + gridSize/2, gy + gridSize/2, 1, 1).data;
+                        grid[y][x] = (0.299*p[0] + 0.587*p[1] + 0.114*p[2]);
+                    }
+                }
+
+                // Sorting Layers
+                const sortedLayers = [...layerConfig].sort((a, b) => b.threshold - a.threshold);
+
+                // Render Traces (Low to High Priority / Bottom to Top)
+                sortedLayers.reverse().forEach(layer => {
+                    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+                    ctx.lineWidth = layer.width;
+                    ctx.strokeStyle = layer.color;
+                    ctx.fillStyle = layer.color;
+                    const minVal = layer.threshold;
+
+                    for (let y = 0; y < rows; y++) {
+                        for (let x = 0; x < cols; x++) {
+                            const val = grid[y][x];
+                            if (val < minVal) continue;
+
+                            // Bucket check: Does it belong to a higher layer?
+                            let belongsToHigher = false;
+                            for(let check of sortedLayers) {
+                                if (check.threshold > layer.threshold && val >= check.threshold) {
+                                    belongsToHigher = true; break;
+                                }
+                            }
+                            if(belongsToHigher) continue;
+
+                            const cx = x * gridSize + gridSize/2;
+                            const cy = y * gridSize + gridSize/2;
+                            const getVal = (_x, _y) => (_x>=0 && _x<cols && _y>=0 && _y<rows) ? grid[_y][_x] : 0;
+                            const limit = minVal;
+
+                            if (getVal(x+1, y+1) >= limit) drawConnection(ctx, cx, cy, cx+gridSize, cy+gridSize, layer.width, gridSize*padScale);
+                            else if (getVal(x-1, y+1) >= limit) drawConnection(ctx, cx, cy, cx-gridSize, cy+gridSize, layer.width, gridSize*padScale);
+                            else if (getVal(x+1, y) >= limit) drawConnection(ctx, cx, cy, cx+gridSize, cy, layer.width, gridSize*padScale);
+                            else if (getVal(x, y+1) >= limit) drawConnection(ctx, cx, cy, cx, cy+gridSize, layer.width, gridSize*padScale);
+                        }
+                    }
+                });
+
+                // Render Pads
+                for (let y = 0; y < rows; y++) {
+                    for (let x = 0; x < cols; x++) {
+                        const val = grid[y][x];
+                        // Find active layer (High to Low)
+                        const descLayers = [...layerConfig].sort((a,b) => b.threshold - a.threshold);
+                        let activeLayer = null;
+                        for(let l of descLayers) {
+                            if (val >= l.threshold) { activeLayer = l; break; }
+                        }
+
+                        if (activeLayer) {
+                            const cx = x * gridSize + gridSize/2;
+                            const cy = y * gridSize + gridSize/2;
+                            const r = (gridSize * padScale) / 2;
+                            ctx.fillStyle = activeLayer.color;
+                            ctx.beginPath();
+                            if (activeLayer === descLayers[0]) ctx.rect(cx-r, cy-r, r*2, r*2);
+                            else ctx.arc(cx, cy, r, 0, Math.PI*2);
+                            ctx.fill();
+                            
+                            ctx.fillStyle = bg;
+                            ctx.beginPath();
+                            ctx.arc(cx, cy, r*0.35, 0, Math.PI*2);
+                            ctx.fill();
+                        }
+                    }
+                }
+                loading.style.display = 'none';
+            }
+
+            function drawConnection(ctx, x1, y1, x2, y2, w, padDiameter) {
+                const padR = padDiameter / 2;
+                ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+                drawTeardrop(ctx, x1, y1, x2, y2, w, padR);
+                drawTeardrop(ctx, x2, y2, x1, y1, w, padR);
+            }
+
+            function drawTeardrop(ctx, x1, y1, x2, y2, traceW, padR) {
+                if (traceW >= padR * 1.6) return;
+                const dx = x2 - x1; const dy = y2 - y1;
+                const len = Math.sqrt(dx*dx + dy*dy);
+                if(len === 0) return;
+                const ux = dx/len; const uy = dy/len;
+                const px = -uy; const py = ux;
+                const taperLen = Math.min(padR * 1.5, len/2.2);
+                const w2 = traceW / 2;
+                const tx = x1 + ux * taperLen; const ty = y1 + uy * taperLen;
+                const p1x = tx + px * w2; const p1y = ty + py * w2;
+                const p2x = tx - px * w2; const p2y = ty - py * w2;
+                const angle = Math.atan2(dy, dx);
+                const spread = Math.PI / 2.5; 
+                const c1x = x1 + Math.cos(angle + spread) * padR;
+                const c1y = y1 + Math.sin(angle + spread) * padR;
+                const c2x = x1 + Math.cos(angle - spread) * padR;
+                const c2y = y1 + Math.sin(angle - spread) * padR;
+                ctx.beginPath();
+                ctx.moveTo(p1x, p1y);
+                ctx.quadraticCurveTo(x1 + px*w2*2, y1 + py*w2*2, c2x, c2y);
+                ctx.lineTo(c1x, c1y);
+                ctx.quadraticCurveTo(x1 - px*w2*2, y1 - py*w2*2, p2x, p2y);
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            // --- Utils ---
+            document.getElementById('zoomIn').addEventListener('click', () => { scale += 0.1; updateZoom(); });
+            document.getElementById('zoomOut').addEventListener('click', () => { if(scale>0.2) scale -= 0.1; updateZoom(); });
+            function updateZoom() { container.style.transform = `scale(${scale})`; }
+
+            document.getElementById('saveBtn').addEventListener('click', () => {
+                if(!isLoaded) return;
+                const link = document.createElement('a');
+                link.download = `PCB_OUTPUT_${Date.now()}.png`;
+                link.href = canvas.toDataURL();
+                link.click();
+            });
+
+        });
+    </script>
+</body>
+</html>

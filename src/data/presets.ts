@@ -6,7 +6,9 @@ import {
   FilterSettings,
   FrameSettings,
   LayerConfig,
+  PcbLayerConfig,
   SampleScene,
+  StrokeLayerConfig,
 } from '../types/camera';
 
 export const ENGINE_MODES: {id: EngineMode; label: string; shortLabel: string}[] = [
@@ -15,6 +17,9 @@ export const ENGINE_MODES: {id: EngineMode; label: string; shortLabel: string}[]
   {id: 'threshold', label: '閾值', shortLabel: '閾值'},
   {id: 'dither', label: '點陣', shortLabel: '點陣'},
   {id: 'jitter', label: '流體', shortLabel: '流體'},
+  {id: 'strokes', label: '描邊', shortLabel: '描邊'},
+  {id: 'pcb', label: '電路', shortLabel: '電路'},
+  {id: 'pbn', label: '填色', shortLabel: '填色'},
 ];
 
 export const DITHER_STYLE_OPTIONS: {id: DitherFilterType; label: string}[] = [
@@ -104,6 +109,44 @@ export function cloneLayers(layers: LayerConfig[]): LayerConfig[] {
   }));
 }
 
+const PCB_DEFAULT_COLORS = [
+  '#ffffff',
+  '#cccccc',
+  '#999999',
+  '#666666',
+  '#444444',
+  '#222222',
+];
+const PCB_DEFAULT_WIDTHS = [8, 6, 4, 3, 2, 1];
+
+export function createDefaultStrokeLayers(count = 3): StrokeLayerConfig[] {
+  const safeCount = Math.max(1, Math.min(10, Math.round(count)));
+  return Array.from({length: safeCount}, (_, i) => {
+    const threshold = Math.floor((255 / safeCount) * (i + 1));
+    const fill =
+      i === 0
+        ? '#1a1a1a'
+        : i === safeCount - 1
+          ? '#ffffff'
+          : '#5a5a68';
+    return {
+      threshold,
+      fill,
+      stroke: '#ff3300',
+    };
+  });
+}
+
+export function createDefaultPcbLayers(count = 4): PcbLayerConfig[] {
+  const safeCount = Math.max(2, Math.min(6, Math.round(count)));
+  const step = Math.floor(255 / (safeCount + 1));
+  return Array.from({length: safeCount}, (_, i) => ({
+    color: PCB_DEFAULT_COLORS[i % PCB_DEFAULT_COLORS.length],
+    width: PCB_DEFAULT_WIDTHS[i % PCB_DEFAULT_WIDTHS.length],
+    threshold: 255 - (i + 1) * step,
+  }));
+}
+
 export function cloneFilterSettings(settings: FilterSettings): FilterSettings {
   return {
     mode: settings.mode,
@@ -114,6 +157,18 @@ export function cloneFilterSettings(settings: FilterSettings): FilterSettings {
     threshold: {...settings.threshold},
     dither: {...settings.dither},
     jitter: {...settings.jitter},
+    strokes: {
+      ...settings.strokes,
+      layers: settings.strokes.layers.map((l) => ({...l})),
+    },
+    pcb: {
+      ...settings.pcb,
+      layers: settings.pcb.layers.map((l) => ({...l})),
+    },
+    pbn: {
+      ...settings.pbn,
+      layerOverrides: settings.pbn.layerOverrides.map((o) => ({...o})),
+    },
   };
 }
 
@@ -130,10 +185,10 @@ export const DEFAULT_FILTER_SETTINGS: FilterSettings = {
     layers: createDefaultLayers(),
   },
   threshold: {
-    exposure: 1.0,
+    exposure: 1.3,
     contrast: 0,
-    noise: 0,
-    threshold: 128,
+    noise: 38,
+    threshold: 107,
     lightColor: '#ff2200',
     darkColor: '#000000',
   },
@@ -147,15 +202,39 @@ export const DEFAULT_FILTER_SETTINGS: FilterSettings = {
     seqFrames: 12,
   },
   jitter: {
-    style: 'ascii',
+    style: 'circle',
     customChars: '.:-=+*#%@',
-    size: 6,
-    density: 0.92,
-    unitScale: 1.05,
+    size: 3,
+    density: 0.74,
+    unitScale: 1.2,
     textColor: '#CBEBFF',
     bgColor: '#0A1D5E',
-    positionJitter: 0.24,
-    dithering: 0.12,
+    positionJitter: 0.1,
+    dithering: 0.16,
+  },
+  strokes: {
+    layerCount: 3,
+    lineWidth: 2,
+    layers: createDefaultStrokeLayers(3),
+  },
+  pcb: {
+    unitSize: 14,
+    padScale: 0.7,
+    boardColor: '#0a0a0a',
+    layerCount: 4,
+    layers: createDefaultPcbLayers(4),
+  },
+  pbn: {
+    colors: 8,
+    minArea: 200,
+    strokeWidth: 1,
+    strokeColor: '#333333',
+    font: 'Helvetica, Arial, sans-serif',
+    textScale: 2.1,
+    textColor: '#333333',
+    bgColor: '#ffffff',
+    fillAll: true,
+    layerOverrides: [],
   },
 };
 
@@ -216,6 +295,15 @@ export function getActiveAccentColor(settings: FilterSettings): string {
   if (settings.mode === 'jitter') {
     return settings.jitter.textColor || '#CBEBFF';
   }
+  if (settings.mode === 'strokes') {
+    return settings.strokes.layers[0]?.stroke || '#ff3300';
+  }
+  if (settings.mode === 'pcb') {
+    return settings.pcb.layers[0]?.color || '#00ffcc';
+  }
+  if (settings.mode === 'pbn') {
+    return settings.pbn.strokeColor || '#333333';
+  }
   return settings.asciiPixel.layers[0]?.textColor || '#C5F82A';
 }
 
@@ -248,6 +336,30 @@ export function getActiveSwatches(
       settings.jitter.bgColor,
       '#F4F4F5',
       '#09090B',
+    ];
+  }
+  if (settings.mode === 'strokes') {
+    return [
+      settings.strokes.layers[0]?.fill ?? '#1a1a1a',
+      settings.strokes.layers[0]?.stroke ?? '#ff3300',
+      settings.strokes.layers[settings.strokes.layers.length - 1]?.fill ?? '#ffffff',
+      '#121216',
+    ];
+  }
+  if (settings.mode === 'pcb') {
+    return [
+      settings.pcb.layers[0]?.color ?? '#ffffff',
+      settings.pcb.layers[1]?.color ?? '#cccccc',
+      settings.pcb.layers[2]?.color ?? '#666666',
+      settings.pcb.boardColor,
+    ];
+  }
+  if (settings.mode === 'pbn') {
+    return [
+      settings.pbn.strokeColor,
+      settings.pbn.textColor,
+      settings.pbn.bgColor,
+      '#E6007E',
     ];
   }
   const layers = settings.asciiPixel.layers;
@@ -293,10 +405,10 @@ export const BUILTIN_PRESETS: FilterPreset[] = [
       ...cloneFilterSettings(DEFAULT_FILTER_SETTINGS),
       mode: 'threshold',
       threshold: {
-        exposure: 1.0,
+        exposure: 1.3,
         contrast: 0,
-        noise: 0,
-        threshold: 128,
+        noise: 38,
+        threshold: 107,
         lightColor: '#ff2200',
         darkColor: '#000000',
       },
@@ -349,15 +461,15 @@ export const BUILTIN_PRESETS: FilterPreset[] = [
       ...cloneFilterSettings(DEFAULT_FILTER_SETTINGS),
       mode: 'jitter',
       jitter: {
-        style: 'ascii',
+        style: 'circle',
         customChars: '.:-=+*#%@',
-        size: 6,
-        density: 0.92,
-        unitScale: 1.05,
+        size: 3,
+        density: 0.74,
+        unitScale: 1.2,
         textColor: '#CBEBFF',
         bgColor: '#0A1D5E',
-        positionJitter: 0.24,
-        dithering: 0.12,
+        positionJitter: 0.1,
+        dithering: 0.16,
       },
     },
   },
