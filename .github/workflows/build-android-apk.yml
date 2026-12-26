@@ -11,21 +11,37 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
+          package-manager-cache: false
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using ANDROID_HOME=$SDK_DIR"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          if [ -d "$SDK_DIR/cmdline-tools/latest/bin" ]; then
+            echo "$SDK_DIR/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          else
+            CMDLINE_BIN="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 | xargs -r dirname)"
+            if [ -n "$CMDLINE_BIN" ]; then
+              echo "$CMDLINE_BIN" >> "$GITHUB_PATH"
+              yes | "$CMDLINE_BIN/sdkmanager" --licenses > /dev/null 2>&1 || true
+            fi
+          fi
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
 
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
@@ -38,10 +54,10 @@ jobs:
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap add android
           npx cap sync android
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 
       - name: Configure AndroidManifest permissions
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
           python3 - <<'EOF'
           from pathlib import Path
           p = Path("android/app/src/main/AndroidManifest.xml")
@@ -61,7 +77,9 @@ jobs:
 
       - name: Build debug APK with Gradle
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
 
       - name: Rename APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk OU-ASCII-Camera-debug.apk
