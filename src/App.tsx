@@ -5,6 +5,7 @@ import {
   FlipHorizontal,
   Frame,
   ImagePlus,
+  Images,
   Layers,
   SlidersHorizontal,
   Square,
@@ -566,185 +567,202 @@ export default function App() {
         className="hidden"
       />
 
-      {/* Minimal Top Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#1C1C23] bg-[#0A0A0C] px-4 lg:px-6">
-        <span className="font-display text-xl font-bold tracking-wider text-[#F4F4F5] whitespace-nowrap shrink-0">
-          OU / ASCII
-        </span>
+      {/* UNOBSTRUCTED LIVE VIEWFINDER (no top header bar; safe-area padded for Android/iOS status bar) */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#060608] px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:px-4 sm:pb-3">
+        {/* Compact Top Strip (sample switcher / REC badge / fps) */}
+        <div className="flex min-h-[40px] shrink-0 items-center justify-between gap-2 pb-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {sourceMode === 'sample' ? (
+              <div className="flex items-center gap-1 rounded-md border border-[#26262E]/80 bg-black/65 p-1 backdrop-blur-sm">
+                {SAMPLE_SCENES.map((scene) => {
+                  const active = scene.id === sampleId;
+                  return (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      onClick={() => setSampleId(scene.id)}
+                      className={`h-8 w-8 overflow-hidden rounded-[3px] border transition-all cursor-pointer ${
+                        active
+                          ? 'border-[var(--accent)] opacity-100'
+                          : 'border-transparent opacity-55 hover:opacity-90'
+                      }`}
+                      title={scene.label}
+                      aria-label={`切換範例：${scene.label}`}
+                    >
+                      <img
+                        src={scene.src}
+                        alt={scene.label}
+                        className="h-full w-full object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : sourceMode === 'upload' ? (
+              <button
+                type="button"
+                onClick={() => setSourceMode('sample')}
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-[#26262E] bg-[#121216] px-2.5 text-[11px] font-medium text-[#C4C4D0] hover:border-[var(--accent)] hover:text-[#F4F4F5] cursor-pointer"
+              >
+                <Images className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>回範例</span>
+              </button>
+            ) : null}
+          </div>
 
-        {/* Source Switcher */}
-        <div className="flex items-center gap-1 rounded-md border border-[#22222A] bg-[#121216] p-0.5">
-          <button
-            type="button"
-            onClick={() => setSourceMode('sample')}
-            className={`min-h-[30px] rounded-[4px] px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              sourceMode === 'sample'
-                ? 'bg-[var(--accent)] text-[#0A0A0C]'
-                : 'text-[#A0A0AC] hover:text-[#F4F4F5]'
-            }`}
-          >
-            範例
-          </button>
-          <button
-            type="button"
-            onClick={() => setSourceMode('camera')}
-            className={`min-h-[30px] rounded-[4px] px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              sourceMode === 'camera'
-                ? 'bg-[var(--accent)] text-[#0A0A0C]'
-                : 'text-[#A0A0AC] hover:text-[#F4F4F5]'
-            }`}
-          >
-            鏡頭
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className={`min-h-[30px] rounded-[4px] px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              sourceMode === 'upload'
-                ? 'bg-[var(--accent)] text-[#0A0A0C]'
-                : 'text-[#A0A0AC] hover:text-[#F4F4F5]'
-            }`}
-          >
-            匯入
-          </button>
+          <div className="flex shrink-0 items-center justify-center">
+            {isRecording && (
+              <div className="pointer-events-none flex items-center gap-2 rounded-sm bg-black/85 px-3 py-1 font-mono-tabular text-xs font-semibold text-white">
+                <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
+                <span>REC {formatRecordingTimer(recordSeconds)}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <PWAInstallButton />
+            <div className="pointer-events-none rounded-sm bg-black/55 px-2 py-1 font-mono-tabular text-[11px] text-[#C4C4D0]">
+              {liveFps} fps
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {sourceMode === 'camera' && (
-            <button
-              type="button"
-              onClick={() =>
-                setFacingMode((prev) =>
-                  prev === 'environment' ? 'user' : 'environment'
-                )
-              }
-              aria-label="切換前後鏡頭"
-              className="flex h-9 w-9 items-center justify-center rounded-md border border-[#26262E] bg-[#141418] text-[#E4E4EA] hover:border-[var(--accent)] cursor-pointer"
-            >
-              <FlipHorizontal className="h-4 w-4" />
-            </button>
+        {/* Live Canvas Frame */}
+        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+          <CameraCanvas
+            ref={cameraRef}
+            sourceMode={sourceMode}
+            sampleSrc={currentSample.src}
+            uploadedUrl={uploadedUrl}
+            uploadedKind={uploadedKind}
+            facingMode={facingMode}
+            filterSettings={filterSettings}
+            frameSettings={frameSettings}
+            coordinatesText={coordinatesText}
+            onCameraError={handleCameraError}
+            onCameraReady={handleCameraReady}
+            onFpsUpdate={setLiveFps}
+          />
+
+          {showFlash && (
+            <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-white" />
           )}
-          <PWAInstallButton />
+
+          {statusNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-none absolute bottom-3 left-1/2 max-w-[90vw] -translate-x-1/2 truncate rounded-md border border-[#2E2E38] bg-[#121216]/95 px-3.5 py-2 text-xs text-[#F4F4F5] shadow-xl backdrop-blur-sm"
+            >
+              {statusNotice}
+            </div>
+          )}
         </div>
-      </header>
-
-      {/* UNOBSTRUCTED LIVE VIEWFINDER (flex-shrinks smoothly above bottom dock, never blocked!) */}
-      <main className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#060608] p-2 sm:p-4">
-        <CameraCanvas
-          ref={cameraRef}
-          sourceMode={sourceMode}
-          sampleSrc={currentSample.src}
-          uploadedUrl={uploadedUrl}
-          uploadedKind={uploadedKind}
-          facingMode={facingMode}
-          filterSettings={filterSettings}
-          frameSettings={frameSettings}
-          coordinatesText={coordinatesText}
-          onCameraError={handleCameraError}
-          onCameraReady={handleCameraReady}
-          onFpsUpdate={setLiveFps}
-        />
-
-        {showFlash && (
-          <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-white" />
-        )}
-
-        {isRecording && (
-          <div className="pointer-events-none absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-sm bg-black/85 px-3 py-1.5 font-mono-tabular text-xs font-semibold text-white">
-            <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
-            <span>REC {formatRecordingTimer(recordSeconds)}</span>
-          </div>
-        )}
-
-        {sourceMode === 'sample' && (
-          <div className="absolute top-3 left-3 flex items-center gap-1 rounded-md border border-[#26262E]/80 bg-black/65 p-1 backdrop-blur-sm">
-            {SAMPLE_SCENES.map((scene) => {
-              const active = scene.id === sampleId;
-              return (
-                <button
-                  key={scene.id}
-                  type="button"
-                  onClick={() => setSampleId(scene.id)}
-                  className={`h-8 w-8 overflow-hidden rounded-[3px] border transition-all cursor-pointer ${
-                    active
-                      ? 'border-[var(--accent)] opacity-100'
-                      : 'border-transparent opacity-55 hover:opacity-90'
-                  }`}
-                  title={scene.label}
-                  aria-label={`切換範例：${scene.label}`}
-                >
-                  <img
-                    src={scene.src}
-                    alt={scene.label}
-                    className="h-full w-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="pointer-events-none absolute top-3 right-3 rounded-sm bg-black/55 px-2 py-1 font-mono-tabular text-[11px] text-[#C4C4D0]">
-          {liveFps} fps
-        </div>
-
-        {statusNotice && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="pointer-events-none absolute bottom-3 left-1/2 max-w-[90vw] -translate-x-1/2 truncate rounded-md border border-[#2E2E38] bg-[#121216]/95 px-3.5 py-2 text-xs text-[#F4F4F5] shadow-xl backdrop-blur-sm"
-          >
-            {statusNotice}
-          </div>
-        )}
       </main>
 
       {/* === CAMERA BOTTOM DOCK (Everything lives below the live image) === */}
-      <footer className="shrink-0 border-t border-[#1F1F28] bg-[#0B0B0E] pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        {/* 1. Contextual Parameter Bar RIGHT ABOVE Selected Mode */}
-        <div className="flex items-center justify-center gap-2 px-3 py-2">
-          <button
-            type="button"
-            onClick={() => toggleTray('params')}
-            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              openTray === 'params'
-                ? 'border-[var(--accent)] bg-[var(--accent)] text-[#0A0A0C]'
-                : 'border-[#30303C] bg-[#15151B] text-[#F4F4F5] hover:border-[var(--accent)]'
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{activeModeLabel}參數設定</span>
-            {openTray === 'params' && (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+      <footer className="shrink-0 border-t border-[#1F1F28] bg-[#0B0B0E] pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+        {/* 1. Contextual Parameter & Source Bar RIGHT ABOVE Selected Mode */}
+        <div className="no-scrollbar overflow-x-auto px-2.5 py-2">
+          <div className="mx-auto flex w-max min-w-full items-center justify-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => toggleTray('params')}
+              className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                openTray === 'params'
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[#0A0A0C]'
+                  : 'border-[#30303C] bg-[#15151B] text-[#F4F4F5] hover:border-[var(--accent)]'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{activeModeLabel}參數</span>
+              {openTray === 'params' && (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleTray('presets')}
+              className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                openTray === 'presets'
+                  ? 'border-[var(--accent)] bg-[#1A1A22] text-[var(--accent)]'
+                  : 'border-[#262630] bg-[#131318] text-[#C4C4D0] hover:text-[#F4F4F5]'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>預設</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleTray('frame')}
+              className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                openTray === 'frame' || frameSettings.enabled
+                  ? 'border-[var(--accent)] bg-[#1A1A22] text-[var(--accent)]'
+                  : 'border-[#262630] bg-[#131318] text-[#C4C4D0] hover:text-[#F4F4F5]'
+              }`}
+            >
+              <Frame className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>海報</span>
+            </button>
+
+            <span className="mx-0.5 h-5 w-px shrink-0 bg-[#262630]" aria-hidden="true" />
+
+            <button
+              type="button"
+              onClick={() =>
+                setSourceMode((prev) => (prev === 'camera' ? 'sample' : 'camera'))
+              }
+              aria-label={sourceMode === 'camera' ? '切換回範例圖片' : '開啟即時鏡頭'}
+              className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                sourceMode === 'camera'
+                  ? 'border-[var(--accent)] bg-[#1A1A22] text-[var(--accent)]'
+                  : 'border-[#262630] bg-[#131318] text-[#C4C4D0] hover:text-[#F4F4F5]'
+              }`}
+            >
+              {sourceMode === 'camera' ? (
+                <>
+                  <Images className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>範例</span>
+                </>
+              ) : (
+                <>
+                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>鏡頭</span>
+                </>
+              )}
+            </button>
+
+            {sourceMode === 'camera' && (
+              <button
+                type="button"
+                onClick={() =>
+                  setFacingMode((prev) =>
+                    prev === 'environment' ? 'user' : 'environment'
+                  )
+                }
+                aria-label="切換前後鏡頭"
+                title="切換前後鏡頭"
+                className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-md border border-[#262630] bg-[#131318] text-[#E4E4EA] hover:border-[var(--accent)] cursor-pointer"
+              >
+                <FlipHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
             )}
-          </button>
 
-          <button
-            type="button"
-            onClick={() => toggleTray('presets')}
-            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-              openTray === 'presets'
-                ? 'border-[var(--accent)] bg-[#1A1A22] text-[var(--accent)]'
-                : 'border-[#262630] bg-[#131318] text-[#C4C4D0] hover:text-[#F4F4F5]'
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>預設</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleTray('frame')}
-            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-              openTray === 'frame' || frameSettings.enabled
-                ? 'border-[var(--accent)] bg-[#1A1A22] text-[var(--accent)]'
-                : 'border-[#262630] bg-[#131318] text-[#C4C4D0] hover:text-[#F4F4F5]'
-            }`}
-          >
-            <Frame className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>海報</span>
-          </button>
+            {latestCapture && (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="匯入照片或影片"
+                title="匯入照片或影片"
+                className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-md border border-[#262630] bg-[#131318] text-[#E4E4EA] hover:border-[var(--accent)] cursor-pointer"
+              >
+                <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 2. Expandable INLINE Settings Panel (sits below viewfinder, ZERO overlap!) */}
