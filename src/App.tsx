@@ -14,7 +14,6 @@ import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton'
 import {
   BUILTIN_PRESETS,
   cloneFilterSettings,
-  createDefaultPcbLayers,
   createDefaultStrokeLayers,
   DEFAULT_FILTER_SETTINGS,
   DEFAULT_FRAME_SETTINGS,
@@ -38,8 +37,6 @@ import {
   MediaSourceMode,
   PbnLayerOverride,
   PbnSettings,
-  PcbLayerConfig,
-  PcbSettings,
   StrokeLayerConfig,
   ThresholdSettings,
 } from './types/camera';
@@ -392,46 +389,6 @@ export default function App() {
     setActivePresetId(null);
   }, []);
 
-  const handleUpdatePcb = useCallback(
-    <K extends keyof PcbSettings>(key: K, value: PcbSettings[K]) => {
-      setFilterSettings((prev) => ({
-        ...prev,
-        pcb: {...prev.pcb, [key]: value},
-      }));
-      setActivePresetId(null);
-    },
-    []
-  );
-
-  const handleUpdatePcbLayer = useCallback(
-    (index: number, patch: Partial<PcbLayerConfig>) => {
-      setFilterSettings((prev) => ({
-        ...prev,
-        pcb: {
-          ...prev.pcb,
-          layers: prev.pcb.layers.map((layer, i) =>
-            i === index ? {...layer, ...patch} : layer
-          ),
-        },
-      }));
-      setActivePresetId(null);
-    },
-    []
-  );
-
-  const handleChangePcbLayerCount = useCallback((count: number) => {
-    const safeCount = Math.max(2, Math.min(6, Math.round(count)));
-    setFilterSettings((prev) => ({
-      ...prev,
-      pcb: {
-        ...prev.pcb,
-        layerCount: safeCount,
-        layers: createDefaultPcbLayers(safeCount),
-      },
-    }));
-    setActivePresetId(null);
-  }, []);
-
   const handleUpdatePbn = useCallback(
     <K extends keyof PbnSettings>(key: K, value: PbnSettings[K]) => {
       setFilterSettings((prev) => {
@@ -563,9 +520,13 @@ export default function App() {
     try {
       const result = await cameraRef.current.capturePhoto();
       if (!result) return;
+      const timestamp = Date.now();
+      const fileName = `ou-ascii-${timestamp}.png`;
+      void saveMediaBlob(result.blob, 'image/png', fileName);
+
       const url = URL.createObjectURL(result.blob);
       const item: CapturedItem = {
-        id: String(Date.now()),
+        id: String(timestamp),
         type: 'photo',
         url,
         originalUrl: result.originalUrl,
@@ -576,7 +537,7 @@ export default function App() {
         paletteAccent: currentAccent,
         width: result.width,
         height: result.height,
-        createdAt: Date.now(),
+        createdAt: timestamp,
       };
       setCaptures((prev) => [item, ...prev]);
     } finally {
@@ -739,6 +700,7 @@ export default function App() {
             uploadedKind={uploadedKind}
             facingMode={facingMode}
             cameraRetryKey={cameraRetryKey}
+            isPaused={Boolean(selectedCapture)}
             filterSettings={filterSettings}
             frameSettings={frameSettings}
             coordinatesText={coordinatesText}
@@ -774,15 +736,6 @@ export default function App() {
                 aria-label="返回鏡頭"
               >
                 <Camera className="h-4 w-4" aria-hidden="true" />
-              </button>
-            ) : latestCapture ? (
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex h-8 w-8 items-center justify-center text-white/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] cursor-pointer"
-                aria-label="匯入照片或影片"
-              >
-                <ImagePlus className="h-4 w-4" aria-hidden="true" />
               </button>
             ) : null}
           </div>
@@ -835,9 +788,6 @@ export default function App() {
             onUpdateStrokeLayer={handleUpdateStrokeLayer}
             onResetStrokeLayers={handleResetStrokeLayers}
             onRandomizeStrokeColors={handleRandomizeStrokeColors}
-            onUpdatePcb={handleUpdatePcb}
-            onUpdatePcbLayer={handleUpdatePcbLayer}
-            onChangePcbLayerCount={handleChangePcbLayerCount}
             onUpdatePbn={handleUpdatePbn}
             onUpdatePbnLayerOverride={handleUpdatePbnLayerOverride}
             onSelectPreset={handleSelectPreset}
@@ -864,7 +814,7 @@ export default function App() {
           </button>
         </div>
 
-        {/* Scrollable 8-Mode Selector Strip on solid black background */}
+        {/* Scrollable 7-Mode Selector Strip on solid black background */}
         <div
           role="tablist"
           aria-label="濾鏡模式選擇"
@@ -897,39 +847,40 @@ export default function App() {
         </div>
 
         {/* Primary Shutter Bar */}
-        <div className="mx-auto flex max-w-xl items-center justify-between px-5 pt-2 pb-1">
-          {/* Left: Gallery preview thumbnail or import */}
-          {latestCapture ? (
-            <button
-              type="button"
-              onClick={() => setSelectedCapture(latestCapture)}
-              aria-label="檢視已拍攝作品"
-              className="relative h-12 w-12 overflow-hidden rounded-md border border-[#32323E] bg-[#16161B] transition-transform active:scale-95 cursor-pointer"
-            >
-              <img
-                src={latestCapture.thumbUrl}
-                alt="最新作品"
-                className="h-full w-full object-cover"
-              />
-              {captures.length > 1 && (
-                <span className="absolute right-0 bottom-0 bg-black/80 px-1 font-mono-tabular text-[10px] font-medium text-white">
-                  {captures.length}
-                </span>
-              )}
-            </button>
-          ) : (
+        <div className="mx-auto grid max-w-xl grid-cols-[1fr_auto_1fr] items-center px-5 pt-2 pb-1">
+          {/* Left: Gallery preview thumbnail + persistent import (+) button beside it */}
+          <div className="flex items-center gap-2 justify-self-start">
+            {latestCapture && (
+              <button
+                type="button"
+                onClick={() => setSelectedCapture(latestCapture)}
+                aria-label="檢視已拍攝作品"
+                className="relative h-12 w-12 shrink-0 overflow-hidden rounded-md border border-[#32323E] bg-[#16161B] transition-transform active:scale-95 cursor-pointer"
+              >
+                <img
+                  src={latestCapture.thumbUrl}
+                  alt="最新作品"
+                  className="h-full w-full object-cover"
+                />
+                {captures.length > 1 && (
+                  <span className="absolute right-0 bottom-0 bg-black/80 px-1 font-mono-tabular text-[10px] font-medium text-white">
+                    {captures.length}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               aria-label="匯入照片或影片"
-              className="flex h-12 w-12 items-center justify-center rounded-md border border-[#2A2A34] bg-[#141418] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer"
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border border-[#2A2A34] bg-[#141418] text-[#D4D4DC] transition-transform active:scale-95 hover:border-white cursor-pointer"
             >
               <ImagePlus className="h-5 w-5" />
             </button>
-          )}
+          </div>
 
           {/* Center: Short-press Photo (white) / Hold 2s Video (red, release stays recording, tap to stop & auto-save) */}
-          <div className="relative flex h-[74px] w-[74px] items-center justify-center">
+          <div className="relative flex h-[74px] w-[74px] items-center justify-center justify-self-center">
             {isHolding && !isRecording && (
               <svg
                 className="pointer-events-none absolute inset-0 -rotate-90"
@@ -977,7 +928,7 @@ export default function App() {
             disabled={isRecording}
             onClick={handleFlipCamera}
             aria-label="切換前後鏡頭"
-            className="flex h-12 w-12 items-center justify-center rounded-md border border-[#2A2A34] bg-[#141418] text-[#D4D4DC] transition-transform active:scale-95 hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
+            className="flex h-12 w-12 items-center justify-center justify-self-end rounded-md border border-[#2A2A34] bg-[#141418] text-[#D4D4DC] transition-transform active:scale-95 hover:border-white cursor-pointer disabled:opacity-50"
           >
             <SwitchCamera className="h-5 w-5" aria-hidden="true" />
           </button>

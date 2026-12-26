@@ -8,7 +8,6 @@ import {
 import {AsciiShaderEngine} from '../engine/asciiShader';
 import {DitherRenderer} from '../engine/ditherRenderer';
 import {PbnRenderer} from '../engine/pbnRenderer';
-import {PcbRenderer} from '../engine/pcbRenderer';
 import {
   composePosterFrame,
   computeCanvasDimensions,
@@ -50,6 +49,7 @@ interface CameraCanvasProps {
   uploadedKind: 'image' | 'video' | null;
   facingMode: 'environment' | 'user';
   cameraRetryKey?: number;
+  isPaused?: boolean;
   filterSettings: FilterSettings;
   frameSettings: FrameSettings;
   coordinatesText: string;
@@ -86,6 +86,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       uploadedKind,
       facingMode,
       cameraRetryKey = 0,
+      isPaused = false,
       filterSettings,
       frameSettings,
       coordinatesText,
@@ -101,7 +102,6 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const extra2dCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const engineRef = useRef<AsciiShaderEngine | null>(null);
     const ditherEngineRef = useRef<DitherRenderer | null>(null);
-    const pcbEngineRef = useRef<PcbRenderer | null>(null);
     const pbnEngineRef = useRef<PbnRenderer | null>(null);
 
     const videoElRef = useRef<HTMLVideoElement | null>(null);
@@ -114,6 +114,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const modeRef = useRef(sourceMode);
     const facingRef = useRef(facingMode);
     const uploadKindRef = useRef(uploadedKind);
+    const pausedRef = useRef(isPaused);
+    const startCameraFnRef = useRef<(() => Promise<void>) | null>(null);
 
     const recorderRef = useRef<MediaRecorder | null>(null);
     const chunksRef = useRef<Blob[]>([]);
@@ -150,6 +152,34 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     }, [uploadedKind]);
 
     useEffect(() => {
+      pausedRef.current = isPaused;
+      if (isPaused) return;
+      // Resume playback or recover camera stream after returning from preview modal
+      const mode = modeRef.current;
+      const video = videoElRef.current;
+      if (mode === 'camera') {
+        const stream = streamRef.current;
+        const hasLiveTrack =
+          !!stream &&
+          stream.getVideoTracks().some((track) => track.readyState === 'live');
+        if (!hasLiveTrack) {
+          void startCameraFnRef.current?.();
+        } else if (video) {
+          if (video.srcObject !== stream) {
+            video.srcObject = stream;
+          }
+          if (video.paused) {
+            void video.play().catch(() => {});
+          }
+        }
+      } else if (mode === 'upload' && uploadKindRef.current === 'video' && video) {
+        if (video.paused) {
+          void video.play().catch(() => {});
+        }
+      }
+    }, [isPaused]);
+
+    useEffect(() => {
       const glCanvas = document.createElement('canvas');
       const ditherCanvas = document.createElement('canvas');
       const extra2dCanvas = document.createElement('canvas');
@@ -159,11 +189,6 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
 
       try {
         ditherEngineRef.current = new DitherRenderer();
-      } catch {
-        // Handled gracefully if unavailable
-      }
-      try {
-        pcbEngineRef.current = new PcbRenderer();
       } catch {
         // Handled gracefully if unavailable
       }
@@ -186,7 +211,6 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         engineRef.current?.dispose();
         engineRef.current = null;
         ditherEngineRef.current = null;
-        pcbEngineRef.current = null;
         pbnEngineRef.current = null;
       };
     }, []);
@@ -257,6 +281,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           onCameraError(reason);
         }
       };
+
+      startCameraFnRef.current = startCamera;
 
       if (sourceMode === 'camera') {
         void startCamera();
@@ -330,120 +356,117 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       let lastFpsTs = performance.now();
 
       const renderTick = (now: number) => {
-        const engine = engineRef.current;
-        const ditherEngine = ditherEngineRef.current;
-        const pcbEngine = pcbEngineRef.current;
-        const pbnEngine = pbnEngineRef.current;
-        const displayCanvas = displayCanvasRef.current;
-        const glCanvas = glCanvasRef.current;
-        const ditherCanvas = ditherCanvasRef.current;
-        const extra2dCanvas = extra2dCanvasRef.current;
+        try {
+          if (pausedRef.current) {
+            lastFpsTs = now;
+            frameCount = 0;
+            return;
+          }
 
-        if (displayCanvas && glCanvas && ditherCanvas && extra2dCanvas) {
-          const active = getActiveSource();
-          if (active) {
-            const fs = frameRef.current;
-            const st = settingsRef.current;
-            const dims = computeCanvasDimensions(
-              fs.aspectRatio,
-              active.width,
-              active.height,
-              1080
-            );
+          const engine = engineRef.current;
+          const ditherEngine = ditherEngineRef.current;
+          const pbnEngine = pbnEngineRef.current;
+          const displayCanvas = displayCanvasRef.current;
+          const glCanvas = glCanvasRef.current;
+          const ditherCanvas = ditherCanvasRef.current;
+          const extra2dCanvas = extra2dCanvasRef.current;
 
-            if (
-              displayCanvas.width !== dims.width ||
-              displayCanvas.height !== dims.height
-            ) {
-              displayCanvas.width = dims.width;
-              displayCanvas.height = dims.height;
-            }
-
-            const unit = Math.min(dims.width, dims.height);
-            const padX = fs.enabled ? Math.round(unit * 0.048) : 0;
-            const headerH = fs.enabled ? Math.round(unit * 0.072) : 0;
-            const footerH = fs.enabled ? Math.round(unit * 0.112) : 0;
-            const innerW = Math.max(64, dims.width - padX * 2);
-            const innerH = Math.max(64, dims.height - padX * 2 - headerH - footerH);
-
-            let renderedCanvas: HTMLCanvasElement | null = null;
-            if (st.mode === 'dither' && ditherEngine) {
-              ditherEngine.render(
-                active.el,
+          if (displayCanvas && glCanvas && ditherCanvas && extra2dCanvas) {
+            const active = getActiveSource();
+            if (active) {
+              const fs = frameRef.current;
+              const st = settingsRef.current;
+              const dims = computeCanvasDimensions(
+                fs.aspectRatio,
                 active.width,
                 active.height,
-                ditherCanvas,
-                innerW,
-                innerH,
-                st.dither,
-                active.mirror,
-                now * 0.001,
-                false
+                1080
               );
-              renderedCanvas = ditherCanvas;
-            } else if (st.mode === 'pcb' && pcbEngine) {
-              pcbEngine.render(
-                active.el,
-                active.width,
-                active.height,
-                extra2dCanvas,
-                innerW,
-                innerH,
-                st.pcb,
-                active.mirror
-              );
-              renderedCanvas = extra2dCanvas;
-            } else if (st.mode === 'pbn' && pbnEngine) {
-              pbnEngine.render(
-                active.el,
-                active.width,
-                active.height,
-                extra2dCanvas,
-                innerW,
-                innerH,
-                st.pbn,
-                active.mirror,
-                false
-              );
-              renderedCanvas = extra2dCanvas;
-            } else if (engine) {
-              engine.render(
-                active.el,
-                active.width,
-                active.height,
-                innerW,
-                innerH,
-                st,
-                active.mirror
-              );
-              renderedCanvas = glCanvas;
-            }
 
-            if (renderedCanvas) {
-              const ctx = displayCanvas.getContext('2d');
-              if (ctx) {
-                composePosterFrame(
-                  ctx,
-                  renderedCanvas,
-                  st,
-                  fs,
-                  coordRef.current
+              if (
+                displayCanvas.width !== dims.width ||
+                displayCanvas.height !== dims.height
+              ) {
+                displayCanvas.width = dims.width;
+                displayCanvas.height = dims.height;
+              }
+
+              const unit = Math.min(dims.width, dims.height);
+              const padX = fs.enabled ? Math.round(unit * 0.048) : 0;
+              const headerH = fs.enabled ? Math.round(unit * 0.072) : 0;
+              const footerH = fs.enabled ? Math.round(unit * 0.112) : 0;
+              const innerW = Math.max(64, dims.width - padX * 2);
+              const innerH = Math.max(64, dims.height - padX * 2 - headerH - footerH);
+
+              let renderedCanvas: HTMLCanvasElement | null = null;
+              if (st.mode === 'dither' && ditherEngine) {
+                ditherEngine.render(
+                  active.el,
+                  active.width,
+                  active.height,
+                  ditherCanvas,
+                  innerW,
+                  innerH,
+                  st.dither,
+                  active.mirror,
+                  now * 0.001,
+                  false
                 );
+                renderedCanvas = ditherCanvas;
+              } else if (st.mode === 'pbn' && pbnEngine) {
+                pbnEngine.render(
+                  active.el,
+                  active.width,
+                  active.height,
+                  extra2dCanvas,
+                  innerW,
+                  innerH,
+                  st.pbn,
+                  active.mirror,
+                  false
+                );
+                renderedCanvas = extra2dCanvas;
+              } else if (engine) {
+                engine.render(
+                  active.el,
+                  active.width,
+                  active.height,
+                  innerW,
+                  innerH,
+                  st,
+                  active.mirror
+                );
+                renderedCanvas = glCanvas;
               }
-            }
 
-            frameCount++;
-            if (now - lastFpsTs >= 1000) {
-              if (onFpsUpdate) {
-                onFpsUpdate(Math.round((frameCount * 1000) / (now - lastFpsTs)));
+              if (renderedCanvas) {
+                const ctx = displayCanvas.getContext('2d');
+                if (ctx) {
+                  composePosterFrame(
+                    ctx,
+                    renderedCanvas,
+                    st,
+                    fs,
+                    coordRef.current
+                  );
+                }
               }
-              frameCount = 0;
-              lastFpsTs = now;
+
+              frameCount++;
+              if (now - lastFpsTs >= 1000) {
+                if (onFpsUpdate) {
+                  onFpsUpdate(Math.round((frameCount * 1000) / (now - lastFpsTs)));
+                }
+                frameCount = 0;
+                lastFpsTs = now;
+              }
             }
           }
+        } catch {
+          // Keep animation loop alive across transient WebGL/video hiccups
+        } finally {
+          rafId = requestAnimationFrame(renderTick);
         }
-
-        rafId = requestAnimationFrame(renderTick);
       };
 
       rafId = requestAnimationFrame(renderTick);
@@ -454,7 +477,6 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       capturePhoto: async () => {
         const engine = engineRef.current;
         const ditherEngine = ditherEngineRef.current;
-        const pcbEngine = pcbEngineRef.current;
         const pbnEngine = pbnEngineRef.current;
         const glCanvas = glCanvasRef.current;
         const ditherCanvas = ditherCanvasRef.current;
@@ -495,18 +517,6 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             true
           );
           renderedCanvas = ditherCanvas;
-        } else if (st.mode === 'pcb' && pcbEngine) {
-          pcbEngine.render(
-            active.el,
-            active.width,
-            active.height,
-            extra2dCanvas,
-            innerW,
-            innerH,
-            st.pcb,
-            active.mirror
-          );
-          renderedCanvas = extra2dCanvas;
         } else if (st.mode === 'pbn' && pbnEngine) {
           pbnEngine.render(
             active.el,
@@ -735,7 +745,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       <div className="relative flex h-full w-full items-center justify-center overflow-hidden">
         <video
           ref={videoElRef}
-          className="hidden"
+          className="pointer-events-none absolute h-px w-px opacity-0"
           playsInline
           muted
           autoPlay

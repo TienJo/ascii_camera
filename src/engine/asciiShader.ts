@@ -404,7 +404,6 @@ function getAtlasSignature(settings: FilterSettings): string {
     settings.mode === 'threshold' ||
     settings.mode === 'dither' ||
     settings.mode === 'strokes' ||
-    settings.mode === 'pcb' ||
     settings.mode === 'pbn'
   ) {
     return settings.mode;

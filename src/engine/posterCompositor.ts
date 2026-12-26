@@ -72,9 +72,6 @@ function getModeSpecLabel(settings: FilterSettings): string {
   if (settings.mode === 'strokes') {
     return `STROKES  ·  ${settings.strokes.layerCount} LVL  ·  ${settings.strokes.lineWidth}PX`;
   }
-  if (settings.mode === 'pcb') {
-    return `PCB  ·  ${settings.pcb.layerCount} TIER  ·  ${settings.pcb.unitSize}PX`;
-  }
   if (settings.mode === 'pbn') {
     return `PBN  ·  ${settings.pbn.colors} COL`;
   }

@@ -1,6 +1,6 @@
 {
   "appId": "app.ouascii.camera",
-  "appName": "OU ASCII Camera",
+  "appName": "ascii camera",
   "webDir": "dist",
   "backgroundColor": "#0A0A0C",
   "server": {

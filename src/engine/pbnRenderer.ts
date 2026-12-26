@@ -335,13 +335,10 @@ export class PbnRenderer {
     visited.fill(0);
     const queue = this.queue;
     const minAreaPx = Math.max(
-      18,
-      Math.round((settings.minArea / 200) * (total / 340))
+      16,
+      Math.round((settings.minArea / 200) * (total / 950))
     );
-    const absorbMaxPx = Math.max(
-      4,
-      Math.round(minAreaPx * (highQuality ? 0.25 : 0.2))
-    );
+    const absorbMaxPx = Math.max(4, Math.round(total / 4200));
     const regionLabels: {x: number; y: number; id: number}[] = [];
 
     for (let i = 0; i < total; i++) {
@@ -432,9 +429,31 @@ export class PbnRenderer {
           finalMap[queue[q]] = bestN;
         }
       } else if (tail >= minAreaPx) {
+        let lx = sxAcc / tail;
+        let ly = syAcc / tail;
+        const cx = Math.max(0, Math.min(w - 1, Math.round(lx)));
+        const cy = Math.max(0, Math.min(h - 1, Math.round(ly)));
+        // If centroid falls outside a curved/C-shaped region, snap to closest interior pixel
+        if (finalMap[cy * w + cx] !== cid) {
+          let bestDist = Infinity;
+          const step = tail > 600 ? Math.floor(tail / 300) : 1;
+          for (let q = 0; q < tail; q += step) {
+            const p = queue[q];
+            const py = Math.floor(p / w);
+            const px = p - py * w;
+            const dx = px - lx;
+            const dy = py - ly;
+            const d = dx * dx + dy * dy;
+            if (d < bestDist) {
+              bestDist = d;
+              lx = px;
+              ly = py;
+            }
+          }
+        }
         regionLabels.push({
-          x: (sxAcc / tail + 0.5) / w,
-          y: (syAcc / tail + 0.5) / h,
+          x: (lx + 0.5) / w,
+          y: (ly + 0.5) / h,
           id: cid,
         });
       }

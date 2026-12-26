@@ -27,8 +27,6 @@ import {
   PbnFontFamily,
   PbnLayerOverride,
   PbnSettings,
-  PcbLayerConfig,
-  PcbSettings,
   StrokeLayerConfig,
   ThresholdSettings,
 } from '../types/camera';
@@ -75,12 +73,6 @@ interface BottomDockPanelProps {
   onUpdateStrokeLayer: (index: number, patch: Partial<StrokeLayerConfig>) => void;
   onResetStrokeLayers: (count: number) => void;
   onRandomizeStrokeColors: () => void;
-  onUpdatePcb: <K extends keyof PcbSettings>(
-    key: K,
-    value: PcbSettings[K]
-  ) => void;
-  onUpdatePcbLayer: (index: number, patch: Partial<PcbLayerConfig>) => void;
-  onChangePcbLayerCount: (count: number) => void;
   onUpdatePbn: <K extends keyof PbnSettings>(
     key: K,
     value: PbnSettings[K]
@@ -172,9 +164,6 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
   onUpdateStrokeLayer,
   onResetStrokeLayers,
   onRandomizeStrokeColors,
-  onUpdatePcb,
-  onUpdatePcbLayer,
-  onChangePcbLayerCount,
   onUpdatePbn,
   onUpdatePbnLayerOverride,
   onSelectPreset,
@@ -858,113 +847,6 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                         className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
                       />
                     </label>
-                  </div>
-                ))}
-            </div>
-          </div>
-        )}
-
-        {/* === PCB STUDIO PARAMS === */}
-        {section === 'params' && filterSettings.mode === 'pcb' && (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-end gap-4">
-              <div className="grid flex-1 grid-cols-2 gap-x-5 gap-y-2 min-w-[200px]">
-                <CompactSlider
-                  label="網格大小 Grid"
-                  value={filterSettings.pcb.unitSize}
-                  displayValue={`${Math.round(filterSettings.pcb.unitSize)}px`}
-                  min={10}
-                  max={40}
-                  step={1}
-                  onChange={(v) => onUpdatePcb('unitSize', Math.round(v))}
-                />
-                <CompactSlider
-                  label="焊盤縮放 Pad"
-                  value={filterSettings.pcb.padScale}
-                  displayValue={filterSettings.pcb.padScale.toFixed(1)}
-                  min={0.5}
-                  max={2.0}
-                  step={0.1}
-                  onChange={(v) => onUpdatePcb('padScale', v)}
-                />
-              </div>
-
-              <div className="flex items-center gap-3 shrink-0">
-                <label className="flex items-center gap-1.5 text-[11px] text-[#C8C8D2]">
-                  <span>板色</span>
-                  <input
-                    type="color"
-                    value={filterSettings.pcb.boardColor}
-                    onChange={(e) => onUpdatePcb('boardColor', e.target.value)}
-                    className="h-7 w-8 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
-                  />
-                </label>
-                <label className="flex items-center gap-1.5 text-[11px] text-[#C8C8D2]">
-                  <span>層數</span>
-                  <select
-                    value={filterSettings.pcb.layerCount}
-                    onChange={(e) =>
-                      onChangePcbLayerCount(parseInt(e.target.value, 10))
-                    }
-                    className="min-h-[30px] rounded-md border border-[#2E2E3A] bg-[#15151B] px-2 text-xs text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
-                  >
-                    {[2, 3, 4, 5, 6].map((n) => (
-                      <option key={n} value={n}>
-                        {n} 層
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 border-t border-[#22222A] pt-2.5 sm:grid-cols-2">
-              {filterSettings.pcb.layers
-                .slice(0, filterSettings.pcb.layerCount)
-                .map((layer, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-md border border-[#24242E] bg-[#141419] p-2 space-y-1"
-                    style={{borderLeftWidth: 3, borderLeftColor: layer.color}}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono-tabular text-[11px] font-semibold text-[#F4F4F5]">
-                        L{idx + 1} · {Math.round(layer.threshold)}
-                      </span>
-                      <input
-                        type="color"
-                        value={layer.color}
-                        onChange={(e) =>
-                          onUpdatePcbLayer(idx, {color: e.target.value})
-                        }
-                        aria-label={`L${idx + 1} 線路顏色`}
-                        className="h-5 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <CompactSlider
-                        label="線寬"
-                        value={layer.width}
-                        displayValue={`${Math.round(layer.width)}`}
-                        min={1}
-                        max={15}
-                        step={1}
-                        onChange={(v) =>
-                          onUpdatePcbLayer(idx, {width: Math.round(v)})
-                        }
-                      />
-                      <CompactSlider
-                        label="閾值"
-                        value={layer.threshold}
-                        displayValue={`${Math.round(layer.threshold)}`}
-                        min={10}
-                        max={250}
-                        step={1}
-                        onChange={(v) =>
-                          onUpdatePcbLayer(idx, {threshold: Math.round(v)})
-                        }
-                      />
-                    </div>
                   </div>
                 ))}
             </div>

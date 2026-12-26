@@ -274,11 +274,11 @@ jobs:
           ./gradlew assembleDebug --no-daemon
 
       - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk OU-ASCII-Camera-debug.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk ascii-camera.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OU-ASCII-Camera-debug-apk
-          path: OU-ASCII-Camera-debug.apk
+          name: ascii-camera
+          path: ascii-camera.apk
           retention-days: 30

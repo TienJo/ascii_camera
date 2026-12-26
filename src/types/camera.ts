@@ -5,7 +5,6 @@ export type EngineMode =
   | 'dither'
   | 'jitter'
   | 'strokes'
-  | 'pcb'
   | 'pbn';
 
 export type AspectRatioMode = 'auto' | '9:16' | '4:5' | '1:1' | '16:9';
@@ -116,28 +115,6 @@ export interface LayeredStrokesSettings {
   layers: StrokeLayerConfig[];
 }
 
-export interface PcbLayerConfig {
-  /** Trace width in pixels (1 - 15) */
-  width: number;
-  /** Brightness minimum threshold (10 - 250) */
-  threshold: number;
-  /** Trace & pad color */
-  color: string;
-}
-
-export interface PcbSettings {
-  /** Grid cell size in pixels (10 - 40, default 16) */
-  unitSize: number;
-  /** Pad scale multiplier (0.5 - 2.0, default 1.3) */
-  padScale: number;
-  /** PCB board background color (default #0a0a0a) */
-  boardColor: string;
-  /** Active layer tier count (2 - 6, default 4) */
-  layerCount: number;
-  /** Up to 6 PCB layers */
-  layers: PcbLayerConfig[];
-}
-
 export type PbnFontFamily =
   | 'Helvetica, Arial, sans-serif'
   | "'Courier New', monospace"
@@ -183,7 +160,6 @@ export interface FilterSettings {
   dither: DitherSettings;
   jitter: JitterSettings;
   strokes: LayeredStrokesSettings;
-  pcb: PcbSettings;
   pbn: PbnSettings;
 }
 
