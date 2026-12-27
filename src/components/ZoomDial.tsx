@@ -249,12 +249,12 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
                   y2={tickTop + len}
                   stroke={
                     t.isMajor
-                      ? 'rgba(255,255,255,0.95)'
+                      ? 'rgba(237,237,234,0.92)'
                       : t.isMid
-                        ? 'rgba(255,255,255,0.62)'
-                        : 'rgba(255,255,255,0.34)'
+                        ? 'rgba(237,237,234,0.52)'
+                        : 'rgba(237,237,234,0.26)'
                   }
-                  strokeWidth={t.isMajor ? 1.8 : 1.1}
+                  strokeWidth={t.isMajor ? 1.6 : 1}
                   strokeLinecap="round"
                   transform={`rotate(${t.angle} ${cx} ${cy})`}
                 />
@@ -271,11 +271,11 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
                   x={cx}
                   y={cy - radius + 31}
                   textAnchor="middle"
-                  fill={isClose ? '#FFFFFF' : 'rgba(255,255,255,0.66)'}
-                  fontSize={isClose ? '12.5' : '11'}
-                  fontWeight={isClose ? '700' : '500'}
+                  fill={isClose ? '#EDEDEA' : 'rgba(237,237,234,0.55)'}
+                  fontSize={isClose ? '12' : '10.5'}
+                  fontWeight={isClose ? '600' : '400'}
                   fontFamily="'JetBrains Mono', monospace"
-                  style={{filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.85))'}}
+                  style={{filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.8))'}}
                   transform={`rotate(${ang} ${cx} ${cy})`}
                 >
                   {formatZoomLabel(val)}
@@ -286,18 +286,18 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
         </g>
 
         {/* Fixed center index mark (NEVER moves) — clean hairline + minimal inverted pointer */}
-        <g style={{filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.9))'}}>
+        <g style={{filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.85))'}}>
           <polygon
-            points={`${cx - 3.2},${cy - radius - 11.5} ${cx + 3.2},${cy - radius - 11.5} ${cx},${cy - radius - 6.5}`}
-            fill="#FFFFFF"
+            points={`${cx - 3},${cy - radius - 11} ${cx + 3},${cy - radius - 11} ${cx},${cy - radius - 6.5}`}
+            fill="#EDEDEA"
           />
           <line
             x1={cx}
             y1={cy - radius - 4}
             x2={cx}
             y2={cy - radius + 16}
-            stroke="#FFFFFF"
-            strokeWidth="1.8"
+            stroke="#EDEDEA"
+            strokeWidth="1.6"
             strokeLinecap="round"
           />
         </g>
@@ -306,7 +306,7 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
       {/* Subtle borderless physical lens quick-switch labels (only shown if multiple lenses detected & while adjusting) */}
       {lenses.length > 1 && (
         <div
-          className={`absolute top-1 z-10 flex items-center gap-3.5 transition-opacity duration-200 ${
+          className={`absolute top-1 z-10 flex items-center gap-4 transition-opacity duration-200 ${
             showScale ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
           }`}
         >
@@ -323,8 +323,8 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
                   setShowScale(true);
                   scheduleHide(950);
                 }}
-                className={`font-mono-tabular text-[11px] font-semibold tracking-tight drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] transition-colors cursor-pointer ${
-                  active ? 'text-white underline underline-offset-4' : 'text-white/55 hover:text-white'
+                className={`font-mono-tabular text-[11px] font-medium tracking-tight drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] transition-colors cursor-pointer ${
+                  active ? 'text-[#EDEDEA] underline underline-offset-4' : 'text-[#EDEDEA]/50 hover:text-[#EDEDEA]'
                 }`}
                 aria-label={`切換鏡頭 ${lens.label}`}
               >
@@ -338,14 +338,14 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
       {/* Always-visible minimal center zoom readout (only "1×" shown at idle, zero box/button chrome) */}
       <div className="pointer-events-none z-10 mb-2 flex flex-col items-center leading-none">
         <span
-          className={`font-mono-tabular font-semibold tracking-tight text-white drop-shadow-[0_1px_5px_rgba(0,0,0,0.95)] transition-all duration-150 ${
-            isDragging || showScale ? 'text-lg' : 'text-base opacity-95'
+          className={`font-mono-tabular font-medium tracking-tight text-[#EDEDEA] drop-shadow-[0_1px_5px_rgba(0,0,0,0.9)] transition-all duration-150 ${
+            isDragging || showScale ? 'text-[17px]' : 'text-[14px] opacity-85'
           }`}
         >
           {formatZoomLabel(zoom)}
         </span>
         <span
-          className={`mt-0.5 font-mono-tabular text-[10px] text-white/75 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] transition-opacity duration-200 ${
+          className={`mt-0.5 font-mono-tabular text-[10px] text-[#EDEDEA]/65 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] transition-opacity duration-200 ${
             showScale ? 'opacity-100' : 'opacity-0'
           }`}
         >

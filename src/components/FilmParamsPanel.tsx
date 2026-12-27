@@ -28,10 +28,10 @@ const FilmSlider: React.FC<FilmSliderProps> = ({
   step,
   onChange,
 }) => (
-  <label className="block min-w-0 space-y-0.5">
-    <div className="flex items-center justify-between gap-2 text-[11px]">
-      <span className="truncate text-[#C8C8D2]">{label}</span>
-      <span className="font-mono-tabular shrink-0 text-[#9898A4]">
+  <label className="block min-w-0">
+    <div className="flex items-baseline justify-between gap-2 text-[11px] leading-tight">
+      <span className="truncate text-[#C4C4CC] tracking-wide">{label}</span>
+      <span className="font-mono-tabular shrink-0 text-[10px] text-[#8E8E98]">
         {displayValue}
       </span>
     </div>
@@ -55,30 +55,34 @@ export const FilmParamsPanel: React.FC<FilmParamsPanelProps> = ({
   const stock = getFilmStockById(filmSettings.stockId);
 
   return (
-    <div className="max-h-[34dvh] overflow-y-auto border-t border-[#22222A] bg-[#0F0F13] px-4 py-3 lg:px-6">
-      <div className="mx-auto max-w-5xl space-y-3">
-        {/* Stock identity + reset */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <span className="truncate text-xs font-semibold text-white">
+    <div className="max-h-[36dvh] overflow-y-auto border-t border-white/[0.08] bg-[#141418] px-4 pt-2 pb-3.5 lg:px-6">
+      {/* Minimalist tactile handle */}
+      <div className="mx-auto mb-2.5 h-[2px] w-8 rounded-full bg-white/15" aria-hidden="true" />
+
+      <div className="mx-auto max-w-4xl space-y-3">
+        {/* Quiet stock identity + reset */}
+        <div className="flex items-baseline justify-between gap-3">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <span className="truncate text-[13px] font-medium tracking-wide text-[#EDEDEA]">
               {stock.name}
             </span>
-            <span className="ml-2 font-mono-tabular text-[10px] text-[#8E8E9B]">
+            <span className="text-[#565660]" aria-hidden="true">·</span>
+            <span className="truncate font-mono-tabular text-[10px] text-[#8E8E98]">
               {stock.cameraLabel}
             </span>
           </div>
           <button
             type="button"
             onClick={onReset}
-            className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-sm border border-[#2E2E3A] bg-[#17171E] px-2.5 text-[11px] text-[#D4D4DC] hover:border-white cursor-pointer"
+            className="inline-flex min-h-[28px] shrink-0 items-center gap-1.5 rounded-[5px] bg-white/[0.06] px-2.5 text-[11px] text-[#D0D0D6] transition-colors hover:bg-white/[0.11] cursor-pointer"
           >
             <RotateCcw className="h-3 w-3" aria-hidden="true" />
             <span>重設</span>
           </button>
         </div>
 
-        {/* Fixed Focal Length Selector */}
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+        {/* Fixed Focal Length Optical Rail */}
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
           {FILM_FOCAL_LENGTHS.map((opt) => {
             const active = filmSettings.focalLength === opt.mm;
             return (
@@ -86,16 +90,16 @@ export const FilmParamsPanel: React.FC<FilmParamsPanelProps> = ({
                 key={opt.mm}
                 type="button"
                 onClick={() => onUpdate('focalLength', opt.mm)}
-                className={`flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-sm border px-2.5 text-[11px] font-medium whitespace-nowrap cursor-pointer ${
+                className={`flex min-h-[34px] shrink-0 items-baseline gap-1.5 rounded-[5px] px-3 py-1.5 text-[11px] transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'border-white bg-white text-[#0A0A0C]'
-                    : 'border-[#2A2A34] bg-[#15151B] text-[#C8C8D2] hover:border-[#4A4A58]'
+                    ? 'bg-[#EDEDEA] text-[#0D0D0F]'
+                    : 'bg-white/[0.05] text-[#B8B8C2] hover:bg-white/[0.1]'
                 }`}
               >
                 <span className="font-mono-tabular font-semibold">{opt.label}</span>
                 <span
                   className={`text-[10px] ${
-                    active ? 'text-[#3A3A44]' : 'text-[#80808D]'
+                    active ? 'text-[#3A3A44]' : 'text-[#72727E]'
                   }`}
                 >
                   {opt.cameraRef}
@@ -105,10 +109,10 @@ export const FilmParamsPanel: React.FC<FilmParamsPanelProps> = ({
           })}
         </div>
 
-        {/* Optical & Emulsion sliders */}
-        <div className="grid grid-cols-2 gap-x-5 gap-y-2 border-t border-[#22222A] pt-2.5 sm:grid-cols-3">
+        {/* Emulsion & Optical Linear Faders */}
+        <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 border-t border-white/[0.07] pt-3 sm:grid-cols-3">
           <FilmSlider
-            label="曝光 EV"
+            label="曝光"
             value={filmSettings.exposure}
             displayValue={`${filmSettings.exposure >= 0 ? '+' : ''}${filmSettings.exposure.toFixed(1)}`}
             min={-1.5}
@@ -117,7 +121,7 @@ export const FilmParamsPanel: React.FC<FilmParamsPanelProps> = ({
             onChange={(v) => onUpdate('exposure', v)}
           />
           <FilmSlider
-            label="對比 Contrast"
+            label="對比"
             value={filmSettings.contrast}
             displayValue={`${Math.round(filmSettings.contrast * 100)}%`}
             min={0.5}
@@ -126,7 +130,7 @@ export const FilmParamsPanel: React.FC<FilmParamsPanelProps> = ({
             onChange={(v) => onUpdate('contrast', v)}
           />
           <FilmSlider
-            label="顆粒 Grain"
+            label="顆粒"
             value={filmSettings.grain}
             displayValue={`${Math.round(filmSettings.grain * 100)}%`}
             min={0}
@@ -135,7 +139,7 @@ export const FilmParamsPanel: React.FC<FilmParamsPanelProps> = ({
             onChange={(v) => onUpdate('grain', v)}
           />
           <FilmSlider
-            label="暗角 Vignette"
+            label="暗角"
             value={filmSettings.vignette}
             displayValue={`${Math.round(filmSettings.vignette * 100)}%`}
             min={0}
@@ -144,7 +148,7 @@ export const FilmParamsPanel: React.FC<FilmParamsPanelProps> = ({
             onChange={(v) => onUpdate('vignette', v)}
           />
           <FilmSlider
-            label="光暈 Halation"
+            label="光暈"
             value={filmSettings.halation}
             displayValue={`${Math.round(filmSettings.halation * 100)}%`}
             min={0}
@@ -153,7 +157,7 @@ export const FilmParamsPanel: React.FC<FilmParamsPanelProps> = ({
             onChange={(v) => onUpdate('halation', v)}
           />
           <FilmSlider
-            label="色溫 Temp"
+            label="色溫"
             value={filmSettings.temperature}
             displayValue={`${filmSettings.temperature >= 0 ? '+' : ''}${Math.round(filmSettings.temperature * 50)}`}
             min={-1}

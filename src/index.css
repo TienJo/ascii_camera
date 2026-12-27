@@ -6,26 +6,26 @@
   --font-sans: "DM Sans", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-canvas: #0A0A0C;
+  --color-canvas: #0D0D0F;
   --color-surface: #141418;
-  --color-surface-elevated: #1C1C22;
-  --color-line: #26262E;
-  --color-ink: #F4F4F5;
-  --color-ink-muted: #9898A4;
+  --color-surface-elevated: #1B1B20;
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-ink: #EDEDEA;
+  --color-ink-muted: #8E8E98;
 }
 
 :root {
   color-scheme: dark;
-  --accent: #FFFFFF;
-  --accent-ink: #0A0A0C;
+  --accent: #EDEDEA;
+  --accent-ink: #0D0D0F;
 }
 
 html,
 body,
 #root {
   height: 100%;
-  background-color: #0A0A0C;
-  color: #F4F4F5;
+  background-color: #0D0D0F;
+  color: #EDEDEA;
   font-family: var(--font-sans);
   overflow-x: hidden;
   -webkit-tap-highlight-color: transparent;
@@ -40,12 +40,12 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom precision sliders */
+/* Precision architectural linear fader — zero shadow/blur cost, generous touch zone */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 28px;
+  height: 30px;
   background: transparent;
   cursor: pointer;
 }
@@ -55,48 +55,68 @@ input[type="range"].studio-slider:focus {
 }
 
 input[type="range"].studio-slider::-webkit-slider-runnable-track {
-  height: 3px;
-  background: #2C2C35;
+  height: 1.5px;
+  background: rgba(255, 255, 255, 0.16);
   border-radius: 1px;
 }
 
 input[type="range"].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 20px;
-  margin-top: -8.5px;
-  background: var(--accent, #FFFFFF);
-  border: 2px solid #0A0A0C;
+  width: 10px;
+  height: 18px;
+  margin-top: -8.25px;
+  background: #EDEDEA;
+  border: 1.5px solid #141418;
   border-radius: 2px;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
-  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 input[type="range"].studio-slider:active::-webkit-slider-thumb {
-  transform: scale(1.15);
+  transform: scale(1.18);
+  background: #FFFFFF;
 }
 
 input[type="range"].studio-slider:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 2px #0A0A0C, 0 0 0 4px var(--accent, #FFFFFF);
+  outline: 1.5px solid #EDEDEA;
+  outline-offset: 2px;
 }
 
 input[type="range"].studio-slider::-moz-range-track {
-  height: 3px;
-  background: #2C2C35;
+  height: 1.5px;
+  background: rgba(255, 255, 255, 0.16);
   border-radius: 1px;
 }
 
 input[type="range"].studio-slider::-moz-range-thumb {
-  width: 14px;
-  height: 20px;
-  background: var(--accent, #FFFFFF);
-  border: 2px solid #0A0A0C;
+  width: 10px;
+  height: 18px;
+  background: #EDEDEA;
+  border: 1.5px solid #141418;
   border-radius: 2px;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
 }
 
-/* Hide scrollbars on preset horizontal strip while keeping touch scroll */
+/* Native flat color swatch appearance */
+input[type="color"].studio-swatch {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  background: transparent;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+input[type="color"].studio-swatch::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+input[type="color"].studio-swatch::-webkit-color-swatch {
+  border: none;
+}
+
+/* Hide scrollbars on horizontal rails while preserving silky touch scroll */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -105,35 +125,20 @@ input[type="range"].studio-slider::-moz-range-thumb {
   scrollbar-width: none;
 }
 
-/* Shutter flash animation */
+/* Lightweight compositor-only shutter flash */
 @keyframes shutter-flash {
-  0% { opacity: 0.9; }
+  0% { opacity: 0.72; }
   100% { opacity: 0; }
 }
 
 .animate-shutter-flash {
-  animation: shutter-flash 190ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: shutter-flash 170ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Subtle bottom sheet reveal */
-@keyframes sheet-up {
-  from {
-    transform: translateY(20px);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
-.animate-sheet-up {
-  animation: sheet-up 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
+/* Hold-to-lock recording progress ring */
 @keyframes hold-progress-ring {
   from {
-    stroke-dashoffset: 213.628;
+    stroke-dashoffset: 219.911;
   }
   to {
     stroke-dashoffset: 0;
@@ -146,7 +151,6 @@ input[type="range"].studio-slider::-moz-range-thumb {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-shutter-flash,
-  .animate-sheet-up,
   .animate-hold-ring {
     animation: none !important;
   }

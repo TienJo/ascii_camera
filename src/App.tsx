@@ -77,10 +77,13 @@ export default function App() {
     min: 1,
     max: 5,
     step: 0.1,
+    hasHwZoom: false,
   });
   const [lenses, setLenses] = useState<CameraLensInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
+  const manualLensLockRef = useRef(false);
+  const autoLensTimerRef = useRef<number | null>(null);
 
   const [filterSettings, setFilterSettings] = useState<FilterSettings>(() =>
     cloneFilterSettings(DEFAULT_FILTER_SETTINGS)
@@ -405,6 +408,32 @@ export default function App() {
     setActivePresetId(null);
   }, []);
 
+  const handleRandomizeJitterColors = useCallback(() => {
+    const luma = (hex: string) => {
+      const n = parseInt(hex.slice(1), 16);
+      const r = (n >> 16) & 255;
+      const g = (n >> 8) & 255;
+      const b = n & 255;
+      return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    };
+    const fg = getRandomHexColor();
+    let bg = getRandomHexColor();
+    let tries = 0;
+    while (Math.abs(luma(fg) - luma(bg)) < 0.38 && tries < 18) {
+      bg = getRandomHexColor();
+      tries++;
+    }
+    setFilterSettings((prev) => ({
+      ...prev,
+      jitter: {
+        ...prev.jitter,
+        textColor: fg,
+        bgColor: bg,
+      },
+    }));
+    setActivePresetId(null);
+  }, []);
+
   const handleUpdateStrokes = useCallback(
     <K extends keyof LayeredStrokesSettings>(
       key: K,
@@ -504,6 +533,43 @@ export default function App() {
     []
   );
 
+  const handleRandomizePbnColors = useCallback(() => {
+    setFilterSettings((prev) => {
+      const count = Math.min(10, prev.pbn.colors);
+      const next = [...prev.pbn.layerOverrides];
+      for (let i = 0; i < count; i++) {
+        next[i] = {
+          ...(next[i] ?? {}),
+          color: getRandomHexColor(),
+          fill: true,
+        };
+      }
+      return {
+        ...prev,
+        pbn: {
+          ...prev.pbn,
+          fillAll: true,
+          layerOverrides: next,
+        },
+      };
+    });
+    setActivePresetId(null);
+  }, []);
+
+  const handleResetPbnColors = useCallback(() => {
+    setFilterSettings((prev) => ({
+      ...prev,
+      pbn: {
+        ...prev.pbn,
+        fillAll: true,
+        layerOverrides: prev.pbn.layerOverrides.map((ov) =>
+          ov ? {...ov, color: undefined, fill: undefined} : ov
+        ),
+      },
+    }));
+    setActivePresetId(null);
+  }, []);
+
   const handleSelectPreset = useCallback((preset: FilterPreset) => {
     setFilterSettings(cloneFilterSettings(preset.settings));
     if (preset.frame) {
@@ -576,34 +642,137 @@ export default function App() {
     setCameraError(null);
   }, []);
 
+  const autoSwitchableLenses = useMemo(
+    () => lenses.filter((l) => l.autoSwitchable),
+    [lenses]
+  );
+
+  const activeLensMultiplier = useMemo(() => {
+    const match = lenses.find((l) => l.deviceId === activeDeviceId);
+    return match ? match.approxMultiplier : 1;
+  }, [lenses, activeDeviceId]);
+
+  const effectiveMinZoom = useMemo(() => {
+    const hwMin = zoomCaps.hasHwZoom ? zoomCaps.min : 1;
+    const lensMin =
+      autoSwitchableLenses.length > 0
+        ? Math.min(...autoSwitchableLenses.map((l) => l.approxMultiplier))
+        : 1;
+    return Math.max(0.5, Math.min(hwMin, lensMin));
+  }, [zoomCaps.hasHwZoom, zoomCaps.min, autoSwitchableLenses]);
+
+  const effectiveMaxZoom = useMemo(() => {
+    const hwMax = zoomCaps.hasHwZoom ? zoomCaps.max : 5;
+    const lensMax =
+      autoSwitchableLenses.length > 0
+        ? Math.max(...autoSwitchableLenses.map((l) => l.approxMultiplier)) * 2.5
+        : 5;
+    return Math.max(5, hwMax, lensMax);
+  }, [zoomCaps.hasHwZoom, zoomCaps.max, autoSwitchableLenses]);
+
+  // Auto-switch physical rear lenses (ultra-wide / main / telephoto) when zooming
+  // across optical lens thresholds so the preview stays sharp instead of pure digital crop.
+  useEffect(() => {
+    if (
+      sourceMode !== 'camera' ||
+      isRecording ||
+      manualLensLockRef.current ||
+      autoSwitchableLenses.length < 2
+    ) {
+      return;
+    }
+
+    if (autoLensTimerRef.current !== null) {
+      window.clearTimeout(autoLensTimerRef.current);
+    }
+
+    autoLensTimerRef.current = window.setTimeout(() => {
+      autoLensTimerRef.current = null;
+      // If current logical camera already spans wide/tele hardware zoom natively,
+      // let Android Camera2 HAL switch physical sensors smoothly with zero restart.
+      const hwMinAbs = zoomCaps.min * activeLensMultiplier;
+      const hwMaxAbs = zoomCaps.max * activeLensMultiplier;
+      const currentCoversOptically =
+        zoomCaps.hasHwZoom &&
+        zoom >= hwMinAbs - 0.02 &&
+        zoom <= hwMaxAbs + 0.02 &&
+        (zoomCaps.min < 0.9 || zoomCaps.max >= 3.0);
+      if (currentCoversOptically) {
+        return;
+      }
+
+      // Pick the highest optical lens whose multiplier <= zoom * 1.08 (or widest available)
+      let best = autoSwitchableLenses[0];
+      for (const lens of autoSwitchableLenses) {
+        if (lens.approxMultiplier <= zoom * 1.08) {
+          best = lens;
+        }
+      }
+
+      if (best && best.deviceId !== activeDeviceId) {
+        setSelectedDeviceId(best.deviceId);
+      }
+    }, 240);
+
+    return () => {
+      if (autoLensTimerRef.current !== null) {
+        window.clearTimeout(autoLensTimerRef.current);
+        autoLensTimerRef.current = null;
+      }
+    };
+  }, [
+    sourceMode,
+    isRecording,
+    zoom,
+    autoSwitchableLenses,
+    activeDeviceId,
+    activeLensMultiplier,
+    zoomCaps.hasHwZoom,
+    zoomCaps.min,
+    zoomCaps.max,
+  ]);
+
   const handleLensesDetected = useCallback((detected: CameraLensInfo[]) => {
     setLenses(detected);
   }, []);
 
   const handleZoomCapabilities = useCallback((caps: ZoomCapabilities) => {
     setZoomCaps(caps);
-    setZoom((prev) => Math.max(caps.min, Math.min(caps.max, prev)));
   }, []);
 
   const handleActiveDeviceChange = useCallback((deviceId: string | null) => {
     setActiveDeviceId(deviceId);
   }, []);
 
-  const handleSelectLens = useCallback((deviceId: string) => {
-    setSelectedDeviceId(deviceId);
-    setZoom(1);
-  }, []);
+  const handleSelectLens = useCallback(
+    (deviceId: string) => {
+      const target = lenses.find((l) => l.deviceId === deviceId);
+      manualLensLockRef.current = !target?.autoSwitchable;
+      setSelectedDeviceId(deviceId);
+      if (target?.autoSwitchable) {
+        setZoom(target.approxMultiplier);
+      } else {
+        setZoom(1);
+      }
+    },
+    [lenses]
+  );
 
   const handleChangeZoom = useCallback(
     (nextZoom: number) => {
-      const clamped = Math.max(zoomCaps.min, Math.min(zoomCaps.max, nextZoom));
+      manualLensLockRef.current = false;
+      const clamped = Math.max(
+        effectiveMinZoom,
+        Math.min(effectiveMaxZoom, nextZoom)
+      );
       setZoom(clamped);
     },
-    [zoomCaps.min, zoomCaps.max]
+    [effectiveMinZoom, effectiveMaxZoom]
   );
 
   const handleRetryCamera = useCallback(() => {
     setCameraError(null);
+    manualLensLockRef.current = false;
     setSourceMode('camera');
     setSelectedDeviceId(null);
     setCameraRetryKey((k) => k + 1);
@@ -612,6 +781,7 @@ export default function App() {
   const handleFlipCamera = useCallback(() => {
     if (isRecording) return;
     setCameraError(null);
+    manualLensLockRef.current = false;
     setSelectedDeviceId(null);
     setZoom(1);
     if (sourceMode !== 'camera') {
@@ -792,7 +962,7 @@ export default function App() {
   const latestCapture = captures[0] ?? null;
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#0A0A0C] text-[#F4F4F5]">
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#0D0D0F] text-[#EDEDEA]">
       <input
         ref={fileInputRef}
         type="file"
@@ -801,10 +971,10 @@ export default function App() {
         className="hidden"
       />
 
-      {/* FULL-BLEED LIVE VIEWFINDER (camera extends behind mode bar & param icon) */}
-      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#060608]">
-        {/* Live Canvas Frame */}
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+      {/* CLEAN ROUNDED LIVE VIEWFINDER */}
+      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D0F] px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
+        {/* Rounded Live Canvas Frame */}
+        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[24px] bg-[#070709]">
           <CameraCanvas
             ref={cameraRef}
             sourceMode={sourceMode}
@@ -813,6 +983,7 @@ export default function App() {
             uploadedKind={uploadedKind}
             facingMode={facingMode}
             selectedDeviceId={selectedDeviceId}
+            activeLensMultiplier={activeLensMultiplier}
             zoom={zoom}
             cameraRetryKey={cameraRetryKey}
             isPaused={Boolean(selectedCapture)}
@@ -834,82 +1005,79 @@ export default function App() {
               type="button"
               onClick={handleRetryCamera}
               aria-label="重新開啟相機"
-              className="absolute inset-0 m-auto flex h-14 w-14 items-center justify-center rounded-full border border-[#30303C] bg-[#141418]/90 text-[#F4F4F5] hover:border-[var(--accent)] cursor-pointer"
+              className="absolute inset-0 m-auto flex h-14 w-14 items-center justify-center rounded-full border border-white/15 bg-[#141418] text-[#EDEDEA] transition-transform active:scale-95 hover:border-white/40 cursor-pointer"
             >
-              <RefreshCw className="h-6 w-6" aria-hidden="true" />
+              <RefreshCw className="h-5 w-5" aria-hidden="true" />
             </button>
           )}
 
           {showFlash && (
-            <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-white" />
+            <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-[#EDEDEA]" />
+          )}
+
+          {/* Situational Top Overlay only (no persistent UI inside viewfinder) */}
+          {(sourceMode === 'upload' || isRecording) && (
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between px-3.5 pt-3">
+              <div className="pointer-events-auto">
+                {sourceMode === 'upload' && (
+                  <button
+                    type="button"
+                    onClick={handleRetryCamera}
+                    className="flex h-8 w-8 items-center justify-center text-[#EDEDEA]/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] transition-opacity hover:opacity-100 cursor-pointer"
+                    aria-label="返回鏡頭"
+                  >
+                    <Camera className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              <div>
+                {isRecording && (
+                  <div className="flex items-center gap-2 font-mono-tabular text-[11px] font-medium tracking-wider text-[#EDEDEA] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#E05252] animate-pulse" />
+                    <span>{formatRecordingTimer(recordSeconds)}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="w-8" />
+            </div>
+          )}
+
+          {/* Floating Direct-Drag Zoom Dial (shows only 1× at idle, hides while drawer is open) */}
+          {(sourceMode === 'camera' || workspaceMode === 'film') && (
+            <div
+              className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                paramsOpen
+                  ? 'translate-y-3 opacity-0'
+                  : 'translate-y-0 opacity-100'
+              }`}
+              aria-hidden={paramsOpen}
+            >
+              <ZoomDial
+                zoom={zoom}
+                minZoom={effectiveMinZoom}
+                maxZoom={effectiveMaxZoom}
+                lenses={sourceMode === 'camera' ? lenses : []}
+                activeDeviceId={activeDeviceId}
+                hidden={paramsOpen}
+                onChangeZoom={handleChangeZoom}
+                onSelectLens={handleSelectLens}
+              />
+            </div>
           )}
         </div>
-
-        {/* Floating Top Overlay (transparent over camera view, safe-area padded) */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))]">
-          <div className="pointer-events-auto flex min-w-0 items-center gap-1.5">
-            {sourceMode === 'upload' ? (
-              <button
-                type="button"
-                onClick={handleRetryCamera}
-                className="flex h-8 w-8 items-center justify-center text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] cursor-pointer"
-                aria-label="返回鏡頭"
-              >
-                <Camera className="h-4 w-4" aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-
-          <div className="flex shrink-0 items-center justify-center">
-            {isRecording && (
-              <div className="flex items-center gap-2 rounded-sm bg-black/75 px-3 py-1 font-mono-tabular text-xs font-semibold text-white">
-                <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
-                <span>{formatRecordingTimer(recordSeconds)}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
-            <PWAInstallButton />
-            <div className="rounded-sm bg-black/40 px-2 py-0.5 font-mono-tabular text-[11px] text-white/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
-              {liveFps} fps
-            </div>
-          </div>
-        </div>
-
-        {/* Floating Direct-Drag Zoom Dial (hides smoothly while parameter drawer is open) */}
-        {(sourceMode === 'camera' || workspaceMode === 'film') && (
-          <div
-            className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              paramsOpen
-                ? 'translate-y-3 opacity-0'
-                : 'translate-y-0 opacity-100'
-            }`}
-            aria-hidden={paramsOpen}
-          >
-            <ZoomDial
-              zoom={zoom}
-              minZoom={zoomCaps.min}
-              maxZoom={zoomCaps.max}
-              lenses={sourceMode === 'camera' ? lenses : []}
-              activeDeviceId={activeDeviceId}
-              hidden={paramsOpen}
-              onChangeZoom={handleChangeZoom}
-              onSelectLens={handleSelectLens}
-            />
-          </div>
-        )}
       </main>
 
-      {/* === SOLID BLACK BOTTOM DOCK (param icon, mode bar, shutter row; drawer slides smoothly over bottom of viewfinder without shifting camera) === */}
-      <footer className="relative z-20 shrink-0 bg-[#0B0B0E] pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+      {/* === MATTE GRAPHITE INSTRUMENT DOCK === */}
+      <footer className="relative z-20 shrink-0 border-t border-white/[0.07] bg-[#101013] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {/* Smooth Slide-Up Parameter Drawer Overlay */}
         <div
           className="pointer-events-none absolute inset-x-0 bottom-full overflow-hidden"
           aria-hidden={!paramsOpen}
         >
           <div
-            className={`transform bg-[#0B0B0E] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`transform bg-[#141418] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               paramsOpen
                 ? 'pointer-events-auto translate-y-0 opacity-100'
                 : 'pointer-events-none translate-y-full opacity-0'
@@ -943,12 +1111,15 @@ export default function App() {
                 onExportSequence={handleExportSequence}
                 onUpdateJitter={handleUpdateJitter}
                 onSwapJitterColors={handleSwapJitterColors}
+                onRandomizeJitterColors={handleRandomizeJitterColors}
                 onUpdateStrokes={handleUpdateStrokes}
                 onUpdateStrokeLayer={handleUpdateStrokeLayer}
                 onResetStrokeLayers={handleResetStrokeLayers}
                 onRandomizeStrokeColors={handleRandomizeStrokeColors}
                 onUpdatePbn={handleUpdatePbn}
                 onUpdatePbnLayerOverride={handleUpdatePbnLayerOverride}
+                onRandomizePbnColors={handleRandomizePbnColors}
+                onResetPbnColors={handleResetPbnColors}
                 onSelectPreset={handleSelectPreset}
                 onUpdateFrame={handleUpdateFrame}
                 onSavePreset={handleSavePreset}
@@ -958,30 +1129,36 @@ export default function App() {
           </div>
         </div>
 
-        {/* Dual Workspace Switcher (藝術 | 底片) + Tiny borderless parameter icon */}
-        <div className="mx-auto grid max-w-xl grid-cols-[1fr_auto_1fr] items-center px-4 pt-1.5 pb-0.5">
-          <div className="flex items-center gap-3 justify-self-start">
+        {/* Unified Workspace Switch (藝術 / 底片) + Drawer Handle + Symmetrical Focal Readout */}
+        <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pt-1.5 pb-0.5">
+          <div className="flex items-center gap-3.5 justify-self-start">
             <button
               type="button"
               onClick={() => setWorkspaceMode('art')}
-              className={`text-[11px] font-semibold tracking-wider transition-colors cursor-pointer ${
+              className={`relative py-1 text-[11px] font-medium tracking-[0.08em] transition-colors cursor-pointer ${
                 workspaceMode === 'art'
-                  ? 'text-white'
-                  : 'text-[#6E6E7B] hover:text-[#B4B4C2]'
+                  ? 'text-[#EDEDEA]'
+                  : 'text-[#666670] hover:text-[#AEAEB8]'
               }`}
             >
-              藝術
+              <span>藝術</span>
+              {workspaceMode === 'art' && (
+                <span className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full bg-[#EDEDEA]" />
+              )}
             </button>
             <button
               type="button"
               onClick={() => setWorkspaceMode('film')}
-              className={`text-[11px] font-semibold tracking-wider transition-colors cursor-pointer ${
+              className={`relative py-1 text-[11px] font-medium tracking-[0.08em] transition-colors cursor-pointer ${
                 workspaceMode === 'film'
-                  ? 'text-white'
-                  : 'text-[#6E6E7B] hover:text-[#B4B4C2]'
+                  ? 'text-[#EDEDEA]'
+                  : 'text-[#666670] hover:text-[#AEAEB8]'
               }`}
             >
-              底片
+              <span>底片</span>
+              {workspaceMode === 'film' && (
+                <span className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full bg-[#EDEDEA]" />
+              )}
             </button>
           </div>
 
@@ -990,26 +1167,26 @@ export default function App() {
             onClick={() => setParamsOpen((prev) => !prev)}
             aria-label={workspaceMode === 'film' ? '底片參數' : `${activeModeLabel}參數`}
             aria-expanded={paramsOpen}
-            className="flex h-7 w-10 items-center justify-center justify-self-center text-white/90 transition-transform hover:text-white active:scale-90 cursor-pointer"
+            className="flex h-8 w-12 items-center justify-center justify-self-center text-[#DCDCD8]/85 transition-colors hover:text-[#EDEDEA] active:scale-95 cursor-pointer"
           >
             {paramsOpen ? (
-              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+              <ChevronDown className="h-4 w-4 transition-transform duration-200" aria-hidden="true" />
             ) : (
-              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              <SlidersHorizontal className="h-3.5 w-3.5 transition-transform duration-200" aria-hidden="true" />
             )}
           </button>
 
-          <div className="justify-self-end font-mono-tabular text-[10px] text-[#7E7E8B]">
-            {workspaceMode === 'film' ? `${filmSettings.focalLength}mm` : ''}
+          <div className="justify-self-end font-mono-tabular text-[10px] tracking-wide text-[#767680]">
+            {workspaceMode === 'film' ? `${filmSettings.focalLength}mm` : activeModeLabel}
           </div>
         </div>
 
-        {/* Scrollable Mode / Film Stock Strip on solid black background */}
+        {/* Scrollable Mode / Film Stock Rail */}
         {workspaceMode === 'art' ? (
           <div
             role="tablist"
             aria-label="藝術濾鏡模式"
-            className="no-scrollbar overflow-x-auto px-2 pb-1.5"
+            className="no-scrollbar overflow-x-auto border-b border-white/[0.05] px-3 pb-1.5"
           >
             <div className="mx-auto flex w-max min-w-full items-center justify-center gap-0.5">
               {ENGINE_MODES.map((mode) => {
@@ -1021,15 +1198,15 @@ export default function App() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => handleSwitchMode(mode.id)}
-                    className={`relative flex min-h-[34px] min-w-[52px] shrink-0 items-center justify-center px-3 text-xs font-semibold tracking-wide transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`relative flex min-h-[36px] min-w-[50px] shrink-0 items-center justify-center px-2.5 text-[12px] tracking-[0.04em] transition-colors whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'text-white'
-                        : 'text-[#8C8C99] hover:text-[#E4E4EA]'
+                        ? 'font-medium text-[#EDEDEA]'
+                        : 'font-normal text-[#7E7E88] hover:text-[#C8C8CE]'
                     }`}
                   >
                     <span>{mode.label}</span>
                     {active && (
-                      <span className="absolute right-3 bottom-0.5 left-3 h-[2px] rounded-full bg-white" />
+                      <span className="absolute bottom-1 left-1/2 h-[1.5px] w-3.5 -translate-x-1/2 rounded-full bg-[#EDEDEA]" />
                     )}
                   </button>
                 );
@@ -1040,7 +1217,7 @@ export default function App() {
           <div
             role="tablist"
             aria-label="經典底片相機"
-            className="no-scrollbar overflow-x-auto px-2 pb-1.5"
+            className="no-scrollbar overflow-x-auto border-b border-white/[0.05] px-3 pb-1.5"
           >
             <div className="mx-auto flex w-max min-w-full items-center justify-center gap-1">
               {FILM_STOCKS.map((stock) => {
@@ -1052,24 +1229,28 @@ export default function App() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => handleSelectFilmStock(stock.id)}
-                    className={`relative flex min-h-[38px] min-w-[54px] shrink-0 flex-col items-center justify-center px-2.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`relative flex min-h-[40px] min-w-[54px] shrink-0 flex-col items-center justify-center px-2.5 transition-colors whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'text-white'
-                        : 'text-[#8C8C99] hover:text-[#E4E4EA]'
+                        ? 'text-[#EDEDEA]'
+                        : 'text-[#7E7E88] hover:text-[#C8C8CE]'
                     }`}
                   >
-                    <span className="text-[11px] font-semibold tracking-wide leading-tight">
+                    <span
+                      className={`text-[11px] tracking-[0.02em] leading-tight ${
+                        active ? 'font-medium' : 'font-normal'
+                      }`}
+                    >
                       {stock.shortLabel}
                     </span>
                     <span
                       className={`font-mono-tabular text-[9px] leading-tight ${
-                        active ? 'text-[#B8B8C4]' : 'text-[#5C5C68]'
+                        active ? 'text-[#A2A2AC]' : 'text-[#54545E]'
                       }`}
                     >
                       {stock.focalLength}mm
                     </span>
                     {active && (
-                      <span className="absolute right-2.5 bottom-0 left-2.5 h-[2px] rounded-full bg-white" />
+                      <span className="absolute bottom-0.5 left-1/2 h-[1.5px] w-3.5 -translate-x-1/2 rounded-full bg-[#EDEDEA]" />
                     )}
                   </button>
                 );
@@ -1078,16 +1259,16 @@ export default function App() {
           </div>
         )}
 
-        {/* Primary Shutter Bar */}
-        <div className="mx-auto grid max-w-xl grid-cols-[1fr_auto_1fr] items-center px-5 pt-2 pb-1">
-          {/* Left: Gallery preview thumbnail + persistent import (+) button beside it */}
-          <div className="flex items-center gap-2 justify-self-start">
+        {/* Primary Sculpted Shutter Row */}
+        <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pt-3 pb-1">
+          {/* Left: Preview thumbnail + subtle recessed import (+) button */}
+          <div className="flex items-center gap-2.5 justify-self-start">
             {latestCapture && (
               <button
                 type="button"
                 onClick={() => setSelectedCapture(latestCapture)}
                 aria-label="檢視已拍攝作品"
-                className="relative h-12 w-12 shrink-0 overflow-hidden rounded-md border border-[#32323E] bg-[#16161B] transition-transform active:scale-95 cursor-pointer"
+                className="relative h-11 w-11 shrink-0 overflow-hidden rounded-[10px] bg-white/[0.06] ring-1 ring-white/15 transition-transform active:scale-95 cursor-pointer"
               >
                 <img
                   src={latestCapture.thumbUrl}
@@ -1095,7 +1276,7 @@ export default function App() {
                   className="h-full w-full object-cover"
                 />
                 {captures.length > 1 && (
-                  <span className="absolute right-0 bottom-0 bg-black/80 px-1 font-mono-tabular text-[10px] font-medium text-white">
+                  <span className="absolute right-0.5 bottom-0.5 rounded-[3px] bg-black/75 px-1 font-mono-tabular text-[9px] font-medium text-[#EDEDEA]">
                     {captures.length}
                   </span>
                 )}
@@ -1105,29 +1286,29 @@ export default function App() {
               type="button"
               onClick={() => fileInputRef.current?.click()}
               aria-label="匯入照片或影片"
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border border-[#2A2A34] bg-[#141418] text-[#D4D4DC] transition-transform active:scale-95 hover:border-white cursor-pointer"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-white/[0.06] text-[#DCDCD8] transition-all hover:bg-white/[0.11] active:scale-95 cursor-pointer"
             >
-              <ImagePlus className="h-5 w-5" />
+              <ImagePlus className="h-[19px] w-[19px]" strokeWidth={1.6} />
             </button>
           </div>
 
-          {/* Center: Short-press Photo (white) / Hold 2s Video (red, release stays recording, tap to stop & auto-save) */}
-          <div className="relative flex h-[74px] w-[74px] items-center justify-center justify-self-center">
+          {/* Center: Precision mechanical bone-white shutter / Hold 2s vermilion video lock */}
+          <div className="relative flex h-[76px] w-[76px] items-center justify-center justify-self-center">
             {isHolding && !isRecording && (
               <svg
                 className="pointer-events-none absolute inset-0 -rotate-90"
-                viewBox="0 0 74 74"
+                viewBox="0 0 76 76"
                 aria-hidden="true"
               >
                 <circle
-                  cx="37"
-                  cy="37"
-                  r="34"
+                  cx="38"
+                  cy="38"
+                  r="35"
                   fill="none"
-                  stroke="#F43F5E"
-                  strokeWidth="3"
+                  stroke="#E05252"
+                  strokeWidth="2.2"
                   strokeLinecap="round"
-                  strokeDasharray="213.628"
+                  strokeDasharray="219.911"
                   className="animate-hold-ring"
                 />
               </svg>
@@ -1140,29 +1321,29 @@ export default function App() {
               onContextMenu={(e) => e.preventDefault()}
               disabled={isCapturing}
               aria-label="快門"
-              className={`flex h-[64px] w-[64px] select-none touch-none items-center justify-center rounded-full border-[3px] p-1.5 transition-transform active:scale-95 cursor-pointer ${
-                isRecording ? 'scale-105 border-rose-500' : 'border-white'
+              className={`flex h-[64px] w-[64px] select-none touch-none items-center justify-center rounded-full border-[1.5px] p-[5px] transition-transform active:scale-95 cursor-pointer ${
+                isRecording
+                  ? 'scale-105 border-[#E05252]'
+                  : 'border-[#EDEDEA]/80'
               }`}
             >
               <span
-                className={`transition-all duration-150 ${
-                  isRecording
-                    ? 'h-full w-full rounded-full bg-rose-500'
-                    : 'h-full w-full rounded-full bg-white'
+                className={`h-full w-full rounded-full transition-colors duration-150 ${
+                  isRecording ? 'bg-[#E05252]' : 'bg-[#EDEDEA]'
                 }`}
               />
             </button>
           </div>
 
-          {/* Right: Front / Rear camera switch */}
+          {/* Right: Symmetrical camera switch */}
           <button
             type="button"
             disabled={isRecording}
             onClick={handleFlipCamera}
             aria-label="切換前後鏡頭"
-            className="flex h-12 w-12 items-center justify-center justify-self-end rounded-md border border-[#2A2A34] bg-[#141418] text-[#D4D4DC] transition-transform active:scale-95 hover:border-white cursor-pointer disabled:opacity-50"
+            className="flex h-11 w-11 items-center justify-center justify-self-end rounded-[10px] bg-white/[0.06] text-[#DCDCD8] transition-all hover:bg-white/[0.11] active:scale-95 cursor-pointer disabled:opacity-45"
           >
-            <SwitchCamera className="h-5 w-5" aria-hidden="true" />
+            <SwitchCamera className="h-[19px] w-[19px]" strokeWidth={1.6} aria-hidden="true" />
           </button>
         </div>
       </footer>

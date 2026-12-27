@@ -308,6 +308,32 @@ jobs:
               }}
 
               @Override
+              public void onPause() {{
+                  if (this.bridge != null && this.bridge.getWebView() != null) {{
+                      this.bridge.getWebView().post(() ->
+                          this.bridge.getWebView().evaluateJavascript(
+                              "window.dispatchEvent(new Event('app-paused'));",
+                              null
+                          )
+                      );
+                  }}
+                  super.onPause();
+              }}
+
+              @Override
+              public void onResume() {{
+                  super.onResume();
+                  if (this.bridge != null && this.bridge.getWebView() != null) {{
+                      this.bridge.getWebView().post(() ->
+                          this.bridge.getWebView().evaluateJavascript(
+                              "window.dispatchEvent(new Event('app-resumed'));",
+                              null
+                          )
+                      );
+                  }}
+              }}
+
+              @Override
               public void onRequestPermissionsResult(
                   int requestCode,
                   @NonNull String[] permissions,

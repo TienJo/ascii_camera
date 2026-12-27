@@ -37,6 +37,7 @@ export interface ZoomCapabilities {
   min: number;
   max: number;
   step: number;
+  hasHwZoom: boolean;
 }
 
 export interface PhotoCaptureResult {
@@ -73,6 +74,7 @@ interface CameraCanvasProps {
   uploadedKind: 'image' | 'video' | null;
   facingMode: 'environment' | 'user';
   selectedDeviceId?: string | null;
+  activeLensMultiplier?: number;
   zoom?: number;
   cameraRetryKey?: number;
   isPaused?: boolean;
@@ -93,6 +95,13 @@ interface FocusReticleState {
   id: number;
   x: number;
   y: number;
+}
+
+interface ActiveFrameSource {
+  el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement;
+  width: number;
+  height: number;
+  mirror: boolean;
 }
 
 function selectVideoMimeType(): {mimeType: string; extension: string} {
@@ -162,7 +171,10 @@ async function ensureAndroidCameraPermission(): Promise<boolean> {
   });
 }
 
-function parseLensMultiplier(label: string, index: number): number {
+function parseLensMeta(
+  label: string,
+  index: number
+): {multiplier: number; autoSwitchable: boolean} {
   const lower = label.toLowerCase();
   if (
     lower.includes('ultra') ||
@@ -171,20 +183,31 @@ function parseLensMultiplier(label: string, index: number): number {
     lower.includes('super wide') ||
     lower.includes('ultrawide')
   ) {
-    return 0.6;
+    return {multiplier: 0.6, autoSwitchable: true};
   }
   const xMatch = lower.match(/(\d+(?:\.\d+)?)\s*x\b/);
   if (xMatch) {
     const val = parseFloat(xMatch[1]);
     if (Number.isFinite(val) && val >= 0.4 && val <= 15) {
-      return val;
+      return {multiplier: val, autoSwitchable: true};
     }
   }
-  if (lower.includes('periscope')) return 5;
-  if (lower.includes('tele') || lower.includes('zoom')) return 3;
-  if (lower.includes('macro')) return 1.5;
-  if (index === 0 || lower.includes('main') || lower.includes('wide')) return 1;
-  return Number((1 + index * 0.5).toFixed(1));
+  if (lower.includes('periscope')) return {multiplier: 5, autoSwitchable: true};
+  if (lower.includes('tele') || lower.includes('zoom')) {
+    return {multiplier: 3, autoSwitchable: true};
+  }
+  if (lower.includes('macro') || lower.includes('depth') || lower.includes('tof')) {
+    return {multiplier: 1.5, autoSwitchable: false};
+  }
+  if (
+    lower.includes('main') ||
+    lower.includes('wide') ||
+    lower.includes('camera2 0') ||
+    index === 0
+  ) {
+    return {multiplier: 1, autoSwitchable: true};
+  }
+  return {multiplier: Number((1 + index * 0.5).toFixed(1)), autoSwitchable: false};
 }
 
 function classifyDeviceFacing(label: string): 'environment' | 'user' {
@@ -211,7 +234,9 @@ function buildLensList(
   devices: MediaDeviceInfo[],
   targetFacing: 'environment' | 'user'
 ): CameraLensInfo[] {
-  const videoInputs = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+  const videoInputs = devices.filter(
+    (d) => d.kind === 'videoinput' && d.deviceId
+  );
   if (videoInputs.length === 0) return [];
 
   const matched = videoInputs.filter(
@@ -221,19 +246,21 @@ function buildLensList(
 
   const rawList: CameraLensInfo[] = pool.map((dev, idx) => {
     const label = dev.label || `鏡頭 ${idx + 1}`;
-    const mult = parseLensMultiplier(label, idx);
+    const meta = parseLensMeta(label, idx);
     return {
       deviceId: dev.deviceId,
       label,
-      shortLabel: formatLensShortLabel(mult),
-      approxMultiplier: mult,
+      shortLabel: meta.autoSwitchable
+        ? formatLensShortLabel(meta.multiplier)
+        : `L${idx + 1}`,
+      approxMultiplier: meta.multiplier,
       facing: targetFacing,
+      autoSwitchable: meta.autoSwitchable,
     };
   });
 
   rawList.sort((a, b) => a.approxMultiplier - b.approxMultiplier);
 
-  // Deduplicate identical short labels if the device reports generic names
   const seen = new Map<string, number>();
   return rawList.map((lens, idx) => {
     const count = seen.get(lens.shortLabel) ?? 0;
@@ -242,6 +269,7 @@ function buildLensList(
       return {
         ...lens,
         shortLabel: `L${idx + 1}`,
+        autoSwitchable: false,
       };
     }
     return lens;
@@ -250,6 +278,43 @@ function buildLensList(
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+/**
+ * Produces a centered cropped offscreen canvas when digital crop > 1.0 so ALL
+ * 7 artistic modes (char, pixel, threshold, dither, jitter, strokes, pbn) zoom smoothly.
+ */
+function prepareCroppedSource(
+  active: ActiveFrameSource,
+  cropScale: number,
+  cropCanvas: HTMLCanvasElement
+): ActiveFrameSource {
+  if (cropScale <= 1.005) {
+    return active;
+  }
+  const cw = Math.max(16, Math.round(active.width / cropScale));
+  const ch = Math.max(16, Math.round(active.height / cropScale));
+  const sx = (active.width - cw) / 2;
+  const sy = (active.height - ch) / 2;
+
+  if (cropCanvas.width !== cw || cropCanvas.height !== ch) {
+    cropCanvas.width = cw;
+    cropCanvas.height = ch;
+  }
+  const ctx = cropCanvas.getContext('2d');
+  if (!ctx) return active;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.drawImage(active.el, sx, sy, cw, ch, 0, 0, cw, ch);
+
+  return {
+    el: cropCanvas,
+    width: cw,
+    height: ch,
+    mirror: active.mirror,
+  };
 }
 
 export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
@@ -261,6 +326,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       uploadedKind,
       facingMode,
       selectedDeviceId = null,
+      activeLensMultiplier = 1,
       zoom = 1,
       cameraRetryKey = 0,
       isPaused = false,
@@ -284,6 +350,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const filmCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const ditherCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const extra2dCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
     const engineRef = useRef<AsciiShaderEngine | null>(null);
     const filmEngineRef = useRef<FilmShaderEngine | null>(null);
     const ditherEngineRef = useRef<DitherRenderer | null>(null);
@@ -302,9 +370,16 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const facingRef = useRef(facingMode);
     const uploadKindRef = useRef(uploadedKind);
     const pausedRef = useRef(isPaused);
+    const hiddenByAppRef = useRef(false);
+    const isRestartingRef = useRef(false);
+    const resumeTimerRef = useRef<number | null>(null);
     const startCameraFnRef = useRef<(() => Promise<void>) | null>(null);
 
+    const lastVideoTimeRef = useRef(-1);
+    const lastVideoProgressTsRef = useRef(0);
+
     const zoomRef = useRef(zoom);
+    const activeLensMultRef = useRef(activeLensMultiplier);
     const hwZoomRangeRef = useRef<ZoomCapabilities | null>(null);
     const digitalCropScaleRef = useRef(1.0);
     const focusTimerRef = useRef<number | null>(null);
@@ -376,28 +451,36 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     }, [uploadedKind]);
 
     const applyZoomToActiveTrack = useCallback(async (requestedZoom: number) => {
-      const safeReq = Math.max(0.5, requestedZoom);
+      const lensBase = Math.max(0.4, activeLensMultRef.current);
+      const relativeZoom = Math.max(0.5, requestedZoom / lensBase);
       const stream = streamRef.current;
       const track = stream?.getVideoTracks()[0];
       const hwRange = hwZoomRangeRef.current;
 
-      if (track && hwRange && track.readyState === 'live') {
-        const hwTarget = clamp(safeReq, hwRange.min, hwRange.max);
+      if (track && hwRange?.hasHwZoom && track.readyState === 'live') {
+        const hwTarget = clamp(relativeZoom, hwRange.min, hwRange.max);
         try {
           await track.applyConstraints({
             advanced: [{zoom: hwTarget} as MediaTrackConstraintSet],
           });
           digitalCropScaleRef.current = Math.max(
             1.0,
-            safeReq / Math.max(hwTarget, 0.25)
+            relativeZoom / Math.max(hwTarget, 0.25)
           );
           return;
         } catch {
-          // Fall back to digital shader crop if driver rejects zoom constraint
+          // Fall back to crisp digital crop if driver rejects zoom constraint
         }
       }
-      digitalCropScaleRef.current = Math.max(1.0, safeReq);
+      digitalCropScaleRef.current = Math.max(1.0, relativeZoom);
     }, []);
+
+    useEffect(() => {
+      activeLensMultRef.current = activeLensMultiplier;
+      if (modeRef.current === 'camera') {
+        void applyZoomToActiveTrack(zoomRef.current);
+      }
+    }, [activeLensMultiplier, applyZoomToActiveTrack]);
 
     useEffect(() => {
       zoomRef.current = zoom;
@@ -408,25 +491,51 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       }
     }, [zoom, applyZoomToActiveTrack]);
 
+    const stopCameraStream = useCallback(() => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => {
+          track.onended = null;
+          track.stop();
+        });
+        streamRef.current = null;
+      }
+      if (videoElRef.current) {
+        videoElRef.current.srcObject = null;
+      }
+      hwZoomRangeRef.current = null;
+    }, []);
+
+    const safeRestartCamera = useCallback(() => {
+      if (modeRef.current !== 'camera') return;
+      if (pausedRef.current || hiddenByAppRef.current) return;
+      if (isRestartingRef.current) return;
+      isRestartingRef.current = true;
+      void Promise.resolve(startCameraFnRef.current?.()).finally(() => {
+        isRestartingRef.current = false;
+      });
+    }, []);
+
+    // Recover cleanly when returning from capture modal
     useEffect(() => {
       pausedRef.current = isPaused;
       if (isPaused) return;
-      // Resume playback or recover camera stream after returning from preview modal
       const mode = modeRef.current;
       const video = videoElRef.current;
       if (mode === 'camera') {
         const stream = streamRef.current;
         const hasLiveTrack =
           !!stream &&
-          stream.getVideoTracks().some((track) => track.readyState === 'live');
+          stream
+            .getVideoTracks()
+            .some((track) => track.readyState === 'live' && !track.muted);
         if (!hasLiveTrack) {
-          void startCameraFnRef.current?.();
+          safeRestartCamera();
         } else if (video) {
           if (video.srcObject !== stream) {
             video.srcObject = stream;
           }
           if (video.paused) {
-            void video.play().catch(() => {});
+            void video.play().catch(() => safeRestartCamera());
           }
         }
       } else if (mode === 'upload' && uploadKindRef.current === 'video' && video) {
@@ -434,43 +543,137 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           void video.play().catch(() => {});
         }
       }
-    }, [isPaused]);
+    }, [isPaused, safeRestartCamera]);
 
+    // Robust Android APK / mobile browser background & resume recovery
+    useEffect(() => {
+      const handleAppPause = () => {
+        if (hiddenByAppRef.current) return;
+        hiddenByAppRef.current = true;
+        if (resumeTimerRef.current !== null) {
+          window.clearTimeout(resumeTimerRef.current);
+          resumeTimerRef.current = null;
+        }
+        // Release camera hardware cleanly while app is minimized so Android Camera2 HAL
+        // never leaves a frozen zombie decoder session on return.
+        if (modeRef.current === 'camera' && !recorderRef.current) {
+          stopCameraStream();
+        }
+      };
+
+      const handleAppResume = () => {
+        hiddenByAppRef.current = false;
+        if (modeRef.current !== 'camera' || pausedRef.current) return;
+        if (resumeTimerRef.current !== null) {
+          window.clearTimeout(resumeTimerRef.current);
+        }
+        resumeTimerRef.current = window.setTimeout(() => {
+          resumeTimerRef.current = null;
+          if (hiddenByAppRef.current || pausedRef.current) return;
+          if (modeRef.current !== 'camera') return;
+          const stream = streamRef.current;
+          const hasHealthyTrack =
+            !!stream &&
+            stream
+              .getVideoTracks()
+              .some((t) => t.readyState === 'live' && !t.muted);
+          const video = videoElRef.current;
+          if (!hasHealthyTrack || !video || video.readyState < 2 || video.paused) {
+            safeRestartCamera();
+          } else {
+            lastVideoProgressTsRef.current = performance.now();
+          }
+        }, 160);
+      };
+
+      const onVisibilityChange = () => {
+        if (document.visibilityState === 'hidden') {
+          handleAppPause();
+        } else {
+          handleAppResume();
+        }
+      };
+
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('pageshow', handleAppResume);
+      window.addEventListener('app-paused', handleAppPause);
+      window.addEventListener('app-resumed', handleAppResume);
+
+      return () => {
+        if (resumeTimerRef.current !== null) {
+          window.clearTimeout(resumeTimerRef.current);
+        }
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('pageshow', handleAppResume);
+        window.removeEventListener('app-paused', handleAppPause);
+        window.removeEventListener('app-resumed', handleAppResume);
+      };
+    }, [safeRestartCamera, stopCameraStream]);
+
+    // Initialize rendering engines + WebGL context loss/restore recovery
     useEffect(() => {
       const glCanvas = document.createElement('canvas');
       const filmCanvas = document.createElement('canvas');
       const ditherCanvas = document.createElement('canvas');
       const extra2dCanvas = document.createElement('canvas');
+      const cropCanvas = document.createElement('canvas');
       glCanvasRef.current = glCanvas;
       filmCanvasRef.current = filmCanvas;
       ditherCanvasRef.current = ditherCanvas;
       extra2dCanvasRef.current = extra2dCanvas;
+      cropCanvasRef.current = cropCanvas;
+
+      const initAscii = () => {
+        try {
+          engineRef.current = new AsciiShaderEngine(glCanvas);
+          setWebglError(null);
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : '無法初始化 WebGL2 著色器引擎';
+          setWebglError(msg);
+        }
+      };
+
+      const initFilm = () => {
+        try {
+          filmEngineRef.current = new FilmShaderEngine(filmCanvas);
+        } catch {
+          // Handled gracefully if unavailable
+        }
+      };
+
+      const onGlLost = (e: Event) => {
+        e.preventDefault();
+        engineRef.current = null;
+      };
+      const onGlRestored = () => {
+        initAscii();
+      };
+      const onFilmLost = (e: Event) => {
+        e.preventDefault();
+        filmEngineRef.current = null;
+      };
+      const onFilmRestored = () => {
+        initFilm();
+      };
+
+      glCanvas.addEventListener('webglcontextlost', onGlLost);
+      glCanvas.addEventListener('webglcontextrestored', onGlRestored);
+      filmCanvas.addEventListener('webglcontextlost', onFilmLost);
+      filmCanvas.addEventListener('webglcontextrestored', onFilmRestored);
 
       try {
         ditherEngineRef.current = new DitherRenderer();
       } catch {
-        // Handled gracefully if unavailable
+        // Handled gracefully
       }
       try {
         pbnEngineRef.current = new PbnRenderer();
       } catch {
-        // Handled gracefully if unavailable
+        // Handled gracefully
       }
-
-      try {
-        filmEngineRef.current = new FilmShaderEngine(filmCanvas);
-      } catch {
-        // Handled gracefully if unavailable
-      }
-
-      try {
-        engineRef.current = new AsciiShaderEngine(glCanvas);
-        setWebglError(null);
-      } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : '無法初始化 WebGL2 著色器引擎';
-        setWebglError(msg);
-      }
+      initFilm();
+      initAscii();
 
       return () => {
         if (focusTimerRef.current !== null) {
@@ -479,6 +682,10 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         if (focusResetRef.current !== null) {
           window.clearTimeout(focusResetRef.current);
         }
+        glCanvas.removeEventListener('webglcontextlost', onGlLost);
+        glCanvas.removeEventListener('webglcontextrestored', onGlRestored);
+        filmCanvas.removeEventListener('webglcontextlost', onFilmLost);
+        filmCanvas.removeEventListener('webglcontextrestored', onFilmRestored);
         engineRef.current?.dispose();
         engineRef.current = null;
         filmEngineRef.current?.dispose();
@@ -487,17 +694,6 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         pbnEngineRef.current = null;
       };
     }, []);
-
-    const stopCameraStream = () => {
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
-      }
-      if (videoElRef.current) {
-        videoElRef.current.srcObject = null;
-      }
-      hwZoomRangeRef.current = null;
-    };
 
     useEffect(() => {
       let cancelled = false;
@@ -532,7 +728,6 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             audio: false,
           });
         } catch {
-          // Fallback to lower resolution / relaxed constraint
           const fallbackVideo: MediaTrackConstraints = selectedDeviceId
             ? {deviceId: {exact: selectedDeviceId}}
             : {
@@ -567,7 +762,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
 
         try {
           const stream = await acquireStream();
-          if (cancelled) {
+          if (cancelled || hiddenByAppRef.current) {
             stream.getTracks().forEach((t) => t.stop());
             return;
           }
@@ -575,6 +770,12 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           const track = stream.getVideoTracks()[0];
 
           if (track) {
+            track.onended = () => {
+              if (!cancelled && !hiddenByAppRef.current && !pausedRef.current) {
+                safeRestartCamera();
+              }
+            };
+
             const trackSettings = track.getSettings?.() ?? {};
             onActiveDeviceChangeRef.current?.(trackSettings.deviceId ?? null);
 
@@ -593,12 +794,18 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
                 min: caps.zoom.min,
                 max: caps.zoom.max,
                 step: typeof caps.zoom.step === 'number' ? caps.zoom.step : 0.1,
+                hasHwZoom: true,
               };
               hwZoomRangeRef.current = range;
               onZoomCapabilitiesRef.current?.(range);
             } else {
               hwZoomRangeRef.current = null;
-              onZoomCapabilitiesRef.current?.({min: 1, max: 5, step: 0.1});
+              onZoomCapabilitiesRef.current?.({
+                min: 1,
+                max: 5,
+                step: 0.1,
+                hasHwZoom: false,
+              });
             }
 
             void applyZoomToActiveTrack(zoomRef.current);
@@ -619,11 +826,13 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             video.srcObject = stream;
             video.muted = true;
             video.playsInline = true;
+            lastVideoTimeRef.current = -1;
+            lastVideoProgressTsRef.current = performance.now();
             await video.play();
             onCameraReadyRef.current();
           }
         } catch (err) {
-          if (cancelled) return;
+          if (cancelled || hiddenByAppRef.current) return;
           const reason =
             err instanceof DOMException && err.name === 'NotAllowedError'
               ? 'denied'
@@ -677,6 +886,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       selectedDeviceId,
       cameraRetryKey,
       applyZoomToActiveTrack,
+      safeRestartCamera,
+      stopCameraStream,
     ]);
 
     const handleViewfinderTap = useCallback(
@@ -716,18 +927,15 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           pointsOfInterest: [{x: sensorX, y: normY}],
         } as unknown as MediaTrackConstraintSet;
 
-        void track
-          .applyConstraints({advanced: [constraint]})
-          .catch(() => {
-            // Fallback for devices that only accept continuous/single-shot without pointsOfInterest
-            void track
-              .applyConstraints({
-                advanced: [
-                  {focusMode: 'single-shot'} as unknown as MediaTrackConstraintSet,
-                ],
-              })
-              .catch(() => {});
-          });
+        void track.applyConstraints({advanced: [constraint]}).catch(() => {
+          void track
+            .applyConstraints({
+              advanced: [
+                {focusMode: 'single-shot'} as unknown as MediaTrackConstraintSet,
+              ],
+            })
+            .catch(() => {});
+        });
 
         if (focusResetRef.current !== null) {
           window.clearTimeout(focusResetRef.current);
@@ -746,7 +954,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       []
     );
 
-    const getActiveSource = () => {
+    const getActiveSource = (): ActiveFrameSource | null => {
       const mode = modeRef.current;
       if (
         mode === 'camera' ||
@@ -775,7 +983,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       return null;
     };
 
-    // Continuous real-time rendering loop dispatching between WebGL2, FilmShader, DitherRenderer & PbnRenderer
+    // Continuous real-time rendering loop + stalled camera watchdog
     useEffect(() => {
       let rafId = 0;
       let frameCount = 0;
@@ -783,10 +991,28 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
 
       const renderTick = (now: number) => {
         try {
-          if (pausedRef.current) {
+          if (pausedRef.current || hiddenByAppRef.current) {
             lastFpsTs = now;
+            lastVideoProgressTsRef.current = now;
             frameCount = 0;
             return;
+          }
+
+          // Frame-stall watchdog for camera mode on Android WebViews
+          if (modeRef.current === 'camera' && streamRef.current) {
+            const video = videoElRef.current;
+            if (video && video.readyState >= 2) {
+              if (video.currentTime !== lastVideoTimeRef.current) {
+                lastVideoTimeRef.current = video.currentTime;
+                lastVideoProgressTsRef.current = now;
+              } else if (
+                lastVideoProgressTsRef.current > 0 &&
+                now - lastVideoProgressTsRef.current > 2400
+              ) {
+                lastVideoProgressTsRef.current = now;
+                safeRestartCamera();
+              }
+            }
           }
 
           const engine = engineRef.current;
@@ -798,14 +1024,23 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           const filmCanvas = filmCanvasRef.current;
           const ditherCanvas = ditherCanvasRef.current;
           const extra2dCanvas = extra2dCanvasRef.current;
+          const cropCanvas = cropCanvasRef.current;
 
-          if (displayCanvas && glCanvas && filmCanvas && ditherCanvas && extra2dCanvas) {
+          if (
+            displayCanvas &&
+            glCanvas &&
+            filmCanvas &&
+            ditherCanvas &&
+            extra2dCanvas &&
+            cropCanvas
+          ) {
             const active = getActiveSource();
             if (active) {
               const fs = frameRef.current;
               const st = settingsRef.current;
               const ws = workspaceRef.current;
               const filmCfg = filmSettingsRef.current;
+              const cropScale = digitalCropScaleRef.current;
               const dims = computeCanvasDimensions(
                 fs.aspectRatio,
                 active.width,
@@ -838,47 +1073,51 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
                   innerH,
                   filmCfg,
                   active.mirror,
-                  digitalCropScaleRef.current
+                  cropScale
                 );
                 renderedCanvas = filmCanvas;
-              } else if (st.mode === 'dither' && ditherEngine) {
-                ditherEngine.render(
-                  active.el,
-                  active.width,
-                  active.height,
-                  ditherCanvas,
-                  innerW,
-                  innerH,
-                  st.dither,
-                  active.mirror,
-                  now * 0.001,
-                  false
-                );
-                renderedCanvas = ditherCanvas;
-              } else if (st.mode === 'pbn' && pbnEngine) {
-                pbnEngine.render(
-                  active.el,
-                  active.width,
-                  active.height,
-                  extra2dCanvas,
-                  innerW,
-                  innerH,
-                  st.pbn,
-                  active.mirror,
-                  false
-                );
-                renderedCanvas = extra2dCanvas;
-              } else if (engine) {
-                engine.render(
-                  active.el,
-                  active.width,
-                  active.height,
-                  innerW,
-                  innerH,
-                  st,
-                  active.mirror
-                );
-                renderedCanvas = glCanvas;
+              } else {
+                // Apply crop zoom universally to ALL 7 art modes
+                const artSrc = prepareCroppedSource(active, cropScale, cropCanvas);
+                if (st.mode === 'dither' && ditherEngine) {
+                  ditherEngine.render(
+                    artSrc.el,
+                    artSrc.width,
+                    artSrc.height,
+                    ditherCanvas,
+                    innerW,
+                    innerH,
+                    st.dither,
+                    artSrc.mirror,
+                    now * 0.001,
+                    false
+                  );
+                  renderedCanvas = ditherCanvas;
+                } else if (st.mode === 'pbn' && pbnEngine) {
+                  pbnEngine.render(
+                    artSrc.el,
+                    artSrc.width,
+                    artSrc.height,
+                    extra2dCanvas,
+                    innerW,
+                    innerH,
+                    st.pbn,
+                    artSrc.mirror,
+                    false
+                  );
+                  renderedCanvas = extra2dCanvas;
+                } else if (engine) {
+                  engine.render(
+                    artSrc.el,
+                    artSrc.width,
+                    artSrc.height,
+                    innerW,
+                    innerH,
+                    st,
+                    artSrc.mirror
+                  );
+                  renderedCanvas = glCanvas;
+                }
               }
 
               if (renderedCanvas) {
@@ -897,7 +1136,9 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
               frameCount++;
               if (now - lastFpsTs >= 1000) {
                 if (onFpsUpdate) {
-                  onFpsUpdate(Math.round((frameCount * 1000) / (now - lastFpsTs)));
+                  onFpsUpdate(
+                    Math.round((frameCount * 1000) / (now - lastFpsTs))
+                  );
                 }
                 frameCount = 0;
                 lastFpsTs = now;
@@ -913,7 +1154,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
 
       rafId = requestAnimationFrame(renderTick);
       return () => cancelAnimationFrame(rafId);
-    }, [onFpsUpdate]);
+    }, [onFpsUpdate, safeRestartCamera]);
 
     useImperativeHandle(ref, () => ({
       capturePhoto: async () => {
@@ -925,7 +1166,16 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         const filmCanvas = filmCanvasRef.current;
         const ditherCanvas = ditherCanvasRef.current;
         const extra2dCanvas = extra2dCanvasRef.current;
-        if (!glCanvas || !filmCanvas || !ditherCanvas || !extra2dCanvas) return null;
+        const cropCanvas = cropCanvasRef.current;
+        if (
+          !glCanvas ||
+          !filmCanvas ||
+          !ditherCanvas ||
+          !extra2dCanvas ||
+          !cropCanvas
+        ) {
+          return null;
+        }
 
         const active = getActiveSource();
         if (!active) return null;
@@ -934,6 +1184,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         const st = settingsRef.current;
         const ws = workspaceRef.current;
         const filmCfg = filmSettingsRef.current;
+        const cropScale = digitalCropScaleRef.current;
         const hiDims = computeCanvasDimensions(
           fs.aspectRatio,
           active.width,
@@ -948,6 +1199,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         const innerW = Math.max(64, hiDims.width - padX * 2);
         const innerH = Math.max(64, hiDims.height - padX * 2 - headerH - footerH);
 
+        const croppedSrc = prepareCroppedSource(active, cropScale, cropCanvas);
         let renderedCanvas: HTMLCanvasElement | null = null;
         if (ws === 'film' && filmEngine && filmCfg) {
           filmEngine.render(
@@ -958,45 +1210,45 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             innerH,
             filmCfg,
             active.mirror,
-            digitalCropScaleRef.current
+            cropScale
           );
           renderedCanvas = filmCanvas;
         } else if (st.mode === 'dither' && ditherEngine) {
           ditherEngine.render(
-            active.el,
-            active.width,
-            active.height,
+            croppedSrc.el,
+            croppedSrc.width,
+            croppedSrc.height,
             ditherCanvas,
             innerW,
             innerH,
             st.dither,
-            active.mirror,
+            croppedSrc.mirror,
             performance.now() * 0.001,
             true
           );
           renderedCanvas = ditherCanvas;
         } else if (st.mode === 'pbn' && pbnEngine) {
           pbnEngine.render(
-            active.el,
-            active.width,
-            active.height,
+            croppedSrc.el,
+            croppedSrc.width,
+            croppedSrc.height,
             extra2dCanvas,
             innerW,
             innerH,
             st.pbn,
-            active.mirror,
+            croppedSrc.mirror,
             true
           );
           renderedCanvas = extra2dCanvas;
         } else if (engine) {
           engine.render(
-            active.el,
-            active.width,
-            active.height,
+            croppedSrc.el,
+            croppedSrc.width,
+            croppedSrc.height,
             innerW,
             innerH,
             st,
-            active.mirror
+            croppedSrc.mirror
           );
           renderedCanvas = glCanvas;
         }
@@ -1019,12 +1271,12 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         );
 
         const originalUrl = drawOriginalSnapshot(
-          active.el,
-          active.width,
-          active.height,
+          croppedSrc.el,
+          croppedSrc.width,
+          croppedSrc.height,
           hiDims.width,
           hiDims.height,
-          active.mirror
+          croppedSrc.mirror
         );
 
         const thumbCanvas = document.createElement('canvas');
@@ -1054,9 +1306,15 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       exportDitherSequence: async (onProgress) => {
         const ditherEngine = ditherEngineRef.current;
         const ditherCanvas = ditherCanvasRef.current;
+        const cropCanvas = cropCanvasRef.current;
         const active = getActiveSource();
-        if (!ditherEngine || !ditherCanvas || !active) return 0;
+        if (!ditherEngine || !ditherCanvas || !cropCanvas || !active) return 0;
 
+        const croppedSrc = prepareCroppedSource(
+          active,
+          digitalCropScaleRef.current,
+          cropCanvas
+        );
         const fs = frameRef.current;
         const ditherCfg = settingsRef.current.dither;
         const startVal = Number.isFinite(ditherCfg.seqStart)
@@ -1098,14 +1356,14 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           };
 
           ditherEngine.render(
-            active.el,
-            active.width,
-            active.height,
+            croppedSrc.el,
+            croppedSrc.width,
+            croppedSrc.height,
             ditherCanvas,
             innerW,
             innerH,
             frameFilter.dither,
-            active.mirror,
+            croppedSrc.mirror,
             i * 0.18,
             true
           );

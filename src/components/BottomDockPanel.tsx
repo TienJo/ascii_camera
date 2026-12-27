@@ -66,6 +66,7 @@ interface BottomDockPanelProps {
     value: JitterSettings[K]
   ) => void;
   onSwapJitterColors: () => void;
+  onRandomizeJitterColors: () => void;
   onUpdateStrokes: <K extends keyof LayeredStrokesSettings>(
     key: K,
     value: LayeredStrokesSettings[K]
@@ -78,6 +79,8 @@ interface BottomDockPanelProps {
     value: PbnSettings[K]
   ) => void;
   onUpdatePbnLayerOverride: (index: number, patch: Partial<PbnLayerOverride>) => void;
+  onRandomizePbnColors: () => void;
+  onResetPbnColors: () => void;
   onSelectPreset: (preset: FilterPreset) => void;
   onUpdateFrame: <K extends keyof FrameSettings>(
     key: K,
@@ -108,8 +111,8 @@ const CompactSlider: React.FC<CompactSliderProps> = ({
 }) => (
   <label className="block min-w-0 space-y-0.5">
     <div className="flex items-center justify-between gap-2 text-[11px]">
-      <span className="truncate text-[#C8C8D2]">{label}</span>
-      <span className="font-mono-tabular shrink-0 text-[#9898A4]">
+      <span className="truncate text-[#C4C4CC]">{label}</span>
+      <span className="font-mono-tabular shrink-0 text-[#8E8E98]">
         {displayValue}
       </span>
     </div>
@@ -160,12 +163,15 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
   onExportSequence,
   onUpdateJitter,
   onSwapJitterColors,
+  onRandomizeJitterColors,
   onUpdateStrokes,
   onUpdateStrokeLayer,
   onResetStrokeLayers,
   onRandomizeStrokeColors,
   onUpdatePbn,
   onUpdatePbnLayerOverride,
+  onRandomizePbnColors,
+  onResetPbnColors,
   onSelectPreset,
   onUpdateFrame,
   onSavePreset,
@@ -195,7 +201,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
 
   return (
     <div
-      className="max-h-[36dvh] overflow-y-auto border-t border-[#22222A] bg-[#0F0F13] px-4 py-3 lg:max-h-[250px] lg:px-6"
+      className="max-h-[36dvh] overflow-y-auto border-t border-white/[0.08] bg-[#141418] px-4 pt-2 pb-3.5 lg:max-h-[270px] lg:px-6"
       onPointerUp={() => {
         paintValueRef.current = null;
       }}
@@ -203,7 +209,8 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
         paintValueRef.current = null;
       }}
     >
-      <div className="mx-auto max-w-5xl">
+      <div className="mx-auto mb-2.5 h-[2px] w-8 rounded-full bg-white/15" aria-hidden="true" />
+      <div className="mx-auto max-w-4xl">
         {/* === PARAMS FOR CURRENT MODE ONLY === */}
         {section === 'params' &&
           (filterSettings.mode === 'char' ||
@@ -245,9 +252,9 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                 </div>
 
                 {filterSettings.mode === 'pixel' && activeLayer && (
-                  <div className="flex items-center gap-3 rounded-md border border-[#24242E] bg-[#141419] p-2.5">
+                  <div className="flex items-center gap-3 rounded-md border border-transparent bg-white/[0.04] p-2.5">
                     <div
-                      className="grid h-[96px] w-[96px] shrink-0 touch-none select-none grid-cols-5 gap-0.5 rounded-[3px] border border-[#2E2E38] bg-[#09090C] p-1"
+                      className="grid h-[96px] w-[96px] shrink-0 touch-none select-none grid-cols-5 gap-0.5 rounded-[3px] border border-white/[0.08] bg-black/40 p-1"
                       aria-label="5x5 像素編輯網格"
                     >
                       {activeLayer.pattern.map((cell, pIdx) => (
@@ -279,7 +286,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                       ))}
                     </div>
                     <div className="min-w-0 flex-1 space-y-2">
-                      <div className="text-[11px] font-semibold text-[#F4F4F5]">
+                      <div className="text-[11px] font-medium tracking-wide text-[#EDEDEA]">
                         編輯第 {safeEditIdx + 1} 層 5×5
                       </div>
                       <div className="flex flex-wrap gap-1">
@@ -288,7 +295,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                           onClick={() =>
                             onSetLayerPattern(safeEditIdx, Array(25).fill(1))
                           }
-                          className="rounded-sm border border-[#2E2E3A] bg-[#1B1B22] px-2 py-1 text-[10px] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer"
+                          className="rounded-[5px] border border-transparent bg-white/[0.07] px-2 py-1 text-[10px] text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer"
                         >
                           全滿
                         </button>
@@ -297,7 +304,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                           onClick={() =>
                             onSetLayerPattern(safeEditIdx, Array(25).fill(0))
                           }
-                          className="rounded-sm border border-[#2E2E3A] bg-[#1B1B22] px-2 py-1 text-[10px] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer"
+                          className="rounded-[5px] border border-transparent bg-white/[0.07] px-2 py-1 text-[10px] text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer"
                         >
                           清空
                         </button>
@@ -309,7 +316,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                               activeLayer.pattern.map((v) => (v ? 0 : 1))
                             )
                           }
-                          className="rounded-sm border border-[#2E2E3A] bg-[#1B1B22] px-2 py-1 text-[10px] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer"
+                          className="rounded-[5px] border border-transparent bg-white/[0.07] px-2 py-1 text-[10px] text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer"
                         >
                           反轉
                         </button>
@@ -322,14 +329,14 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
               {/* Layer list + global random */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-[#D4D4DC]">
+                  <span className="text-[11px] font-medium tracking-wide text-[#D4D4CE]">
                     分層色票（前景色 / 背景色）
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onRandomizeAllColors('text')}
-                      className="inline-flex min-h-[30px] items-center gap-1 rounded-sm border border-[#2E2E3A] bg-[#18181F] px-2 text-[10px] font-medium text-[#F4F4F5] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap"
+                      className="inline-flex min-h-[30px] items-center gap-1 rounded-[5px] border border-transparent bg-white/[0.06] px-2 text-[10px] font-medium text-[#EDEDEA] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer whitespace-nowrap"
                     >
                       <Dices className="h-3 w-3" aria-hidden="true" />
                       <span>隨機前景</span>
@@ -337,7 +344,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onRandomizeAllColors('bg')}
-                      className="inline-flex min-h-[30px] items-center gap-1 rounded-sm border border-[#2E2E3A] bg-[#18181F] px-2 text-[10px] font-medium text-[#F4F4F5] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap"
+                      className="inline-flex min-h-[30px] items-center gap-1 rounded-[5px] border border-transparent bg-white/[0.06] px-2 text-[10px] font-medium text-[#EDEDEA] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer whitespace-nowrap"
                     >
                       <Dices className="h-3 w-3" aria-hidden="true" />
                       <span>隨機背景</span>
@@ -354,11 +361,11 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                         key={idx}
                         className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 ${
                           isEditing
-                            ? 'border-[var(--accent)] bg-[#1A1A22]'
-                            : 'border-[#24242C] bg-[#15151A]'
+                            ? 'border-[#EDEDEA]/45 bg-white/[0.08]'
+                            : 'border-transparent bg-white/[0.04]'
                         }`}
                       >
-                        <span className="font-mono-tabular w-4 text-center text-[10px] text-[#8E8E9B]">
+                        <span className="font-mono-tabular w-4 text-center text-[10px] text-[#868690]">
                           {idx + 1}
                         </span>
                         {filterSettings.mode === 'char' ? (
@@ -370,7 +377,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                               onUpdateLayer(idx, {char: e.target.value})
                             }
                             aria-label={`第 ${idx + 1} 層字元`}
-                            className="h-7 w-9 shrink-0 rounded-[3px] border border-[#2F2F3B] bg-[#0C0C10] text-center font-mono text-xs font-bold text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
+                            className="h-7 w-9 shrink-0 rounded-[3px] border border-white/[0.08] bg-black/30 text-center font-mono text-xs font-bold text-[#EDEDEA] focus:border-white/40 focus:outline-none"
                           />
                         ) : (
                           <button
@@ -378,8 +385,8 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                             onClick={() => setEditingLayerIdx(idx)}
                             className={`h-7 shrink-0 rounded-[3px] border px-2 text-[10px] font-medium cursor-pointer ${
                               isEditing
-                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[#0A0A0C]'
-                                : 'border-[#2F2F3B] bg-[#0C0C10] text-[#C8C8D2]'
+                                ? 'border-[#EDEDEA] bg-[#EDEDEA] text-[#0D0D0F]'
+                                : 'border-white/[0.08] bg-black/30 text-[#C4C4CC]'
                             }`}
                           >
                             {isEditing ? '編輯' : '選取'}
@@ -392,13 +399,13 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                             onUpdateLayer(idx, {textColor: e.target.value})
                           }
                           aria-label={`第 ${idx + 1} 層前景色`}
-                          className="h-7 w-6 shrink-0 cursor-pointer rounded-[2px] border border-[#2F2F3B] bg-transparent p-0"
+                          className="h-7 w-6 shrink-0 studio-swatch"
                         />
                         <button
                           type="button"
                           onClick={() => onRandomizeLayerColor(idx, 'text')}
                           aria-label={`隨機第 ${idx + 1} 層前景`}
-                          className="flex h-7 w-5 shrink-0 items-center justify-center rounded-[2px] text-[#8E8E9B] hover:text-[var(--accent)] cursor-pointer"
+                          className="flex h-7 w-5 shrink-0 items-center justify-center rounded-[2px] text-[#868690] hover:text-[#EDEDEA] cursor-pointer"
                         >
                           <Dices className="h-3 w-3" />
                         </button>
@@ -409,13 +416,13 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                             onUpdateLayer(idx, {bgColor: e.target.value})
                           }
                           aria-label={`第 ${idx + 1} 層背景色`}
-                          className="h-7 w-6 shrink-0 cursor-pointer rounded-[2px] border border-[#2F2F3B] bg-transparent p-0"
+                          className="h-7 w-6 shrink-0 studio-swatch"
                         />
                         <button
                           type="button"
                           onClick={() => onRandomizeLayerColor(idx, 'bg')}
                           aria-label={`隨機第 ${idx + 1} 層背景`}
-                          className="flex h-7 w-5 shrink-0 items-center justify-center rounded-[2px] text-[#8E8E9B] hover:text-[var(--accent)] cursor-pointer"
+                          className="flex h-7 w-5 shrink-0 items-center justify-center rounded-[2px] text-[#868690] hover:text-[#EDEDEA] cursor-pointer"
                         >
                           <Dices className="h-3 w-3" />
                         </button>
@@ -468,9 +475,9 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#22222A] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-3">
               <div className="flex items-center gap-3">
-                <label className="flex items-center gap-2 text-xs text-[#C8C8D2]">
+                <label className="flex items-center gap-2 text-xs text-[#C4C4CC]">
                   <span>亮部</span>
                   <input
                     type="color"
@@ -478,10 +485,10 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                     onChange={(e) =>
                       onUpdateThreshold('lightColor', e.target.value)
                     }
-                    className="h-8 w-10 cursor-pointer rounded-sm border border-[#2F2F3B] bg-transparent p-0"
+                    className="h-8 w-10 studio-swatch"
                   />
                 </label>
-                <label className="flex items-center gap-2 text-xs text-[#C8C8D2]">
+                <label className="flex items-center gap-2 text-xs text-[#C4C4CC]">
                   <span>暗部</span>
                   <input
                     type="color"
@@ -489,13 +496,13 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                     onChange={(e) =>
                       onUpdateThreshold('darkColor', e.target.value)
                     }
-                    className="h-8 w-10 cursor-pointer rounded-sm border border-[#2F2F3B] bg-transparent p-0"
+                    className="h-8 w-10 studio-swatch"
                   />
                 </label>
                 <button
                   type="button"
                   onClick={onSwapThresholdColors}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[#2E2E3A] bg-[#17171E] px-2.5 text-[11px] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-transparent bg-white/[0.06] px-2.5 text-[11px] text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer"
                 >
                   <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>對調</span>
@@ -504,7 +511,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
               <button
                 type="button"
                 onClick={onResetThreshold}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-[#2E2E3A] bg-[#17171E] px-3 text-[11px] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-transparent bg-white/[0.06] px-3 text-[11px] text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>重設調整</span>
@@ -517,7 +524,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
               <label className="block space-y-1">
-                <span className="text-[11px] text-[#C8C8D2]">渲染風格</span>
+                <span className="text-[11px] text-[#C4C4CC]">渲染風格</span>
                 <select
                   value={filterSettings.dither.filterType}
                   onChange={(e) =>
@@ -526,7 +533,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                       e.target.value as DitherFilterType
                     )
                   }
-                  className="min-h-[36px] w-full rounded-md border border-[#2E2E3A] bg-[#15151B] px-2.5 text-xs text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
+                  className="min-h-[36px] w-full rounded-md border border-transparent bg-white/[0.06] px-2.5 text-xs text-[#EDEDEA] focus:border-white/40 focus:outline-none"
                 >
                   {DITHER_STYLE_OPTIONS.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -565,11 +572,11 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
             </div>
 
             {/* Batch PNG sequence export from dither_2 */}
-            <div className="flex flex-wrap items-center gap-2 border-t border-[#22222A] pt-3">
+            <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-3">
               <span className="text-[11px] font-medium text-[#A8A8B6]">
                 序列匯出
               </span>
-              <label className="flex items-center gap-1.5 text-[11px] text-[#9898A4]">
+              <label className="flex items-center gap-1.5 text-[11px] text-[#8E8E98]">
                 <span>起</span>
                 <input
                   type="number"
@@ -580,10 +587,10 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                   onChange={(e) =>
                     onUpdateDither('seqStart', parseFloat(e.target.value) || 0)
                   }
-                  className="h-8 w-14 rounded-sm border border-[#2E2E3A] bg-[#0C0C10] px-1.5 font-mono-tabular text-xs text-[#F4F4F5]"
+                  className="h-8 w-14 rounded-[5px] border border-white/[0.08] bg-black/30 px-1.5 font-mono-tabular text-xs text-[#EDEDEA]"
                 />
               </label>
-              <label className="flex items-center gap-1.5 text-[11px] text-[#9898A4]">
+              <label className="flex items-center gap-1.5 text-[11px] text-[#8E8E98]">
                 <span>終</span>
                 <input
                   type="number"
@@ -594,10 +601,10 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                   onChange={(e) =>
                     onUpdateDither('seqEnd', parseFloat(e.target.value) || 0)
                   }
-                  className="h-8 w-14 rounded-sm border border-[#2E2E3A] bg-[#0C0C10] px-1.5 font-mono-tabular text-xs text-[#F4F4F5]"
+                  className="h-8 w-14 rounded-[5px] border border-white/[0.08] bg-black/30 px-1.5 font-mono-tabular text-xs text-[#EDEDEA]"
                 />
               </label>
-              <label className="flex items-center gap-1.5 text-[11px] text-[#9898A4]">
+              <label className="flex items-center gap-1.5 text-[11px] text-[#8E8E98]">
                 <span>幀數</span>
                 <input
                   type="number"
@@ -610,14 +617,14 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                       Math.max(2, parseInt(e.target.value, 10) || 12)
                     )
                   }
-                  className="h-8 w-14 rounded-sm border border-[#2E2E3A] bg-[#0C0C10] px-1.5 font-mono-tabular text-xs text-[#F4F4F5]"
+                  className="h-8 w-14 rounded-[5px] border border-white/[0.08] bg-black/30 px-1.5 font-mono-tabular text-xs text-[#EDEDEA]"
                 />
               </label>
               <button
                 type="button"
                 disabled={isExportingSequence}
                 onClick={onExportSequence}
-                className="ml-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-[11px] font-semibold text-[#0A0A0C] hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                className="ml-auto inline-flex min-h-[34px] items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-[11px] font-medium tracking-wide text-[#0A0A0C] hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
@@ -634,7 +641,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
           <div className="space-y-3">
             {/* Style buttons + custom chars + fg/bg colors */}
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1 rounded-md border border-[#24242C] bg-[#0A0A0E] p-1">
+              <div className="flex items-center gap-1 rounded-md border border-transparent bg-white/[0.04] p-1">
                 {JITTER_STYLES.map((opt) => {
                   const active = filterSettings.jitter.style === opt.id;
                   return (
@@ -644,8 +651,8 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                       onClick={() => onUpdateJitter('style', opt.id)}
                       className={`min-h-[30px] rounded-[3px] px-2.5 text-[11px] font-medium whitespace-nowrap cursor-pointer ${
                         active
-                          ? 'bg-[var(--accent)] text-[#0A0A0C]'
-                          : 'text-[#A0A0AC] hover:text-[#F4F4F5]'
+                          ? 'bg-[#EDEDEA] text-[#0D0D0F]'
+                          : 'text-[#A0A0AC] hover:text-[#EDEDEA]'
                       }`}
                     >
                       {opt.label}
@@ -655,7 +662,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
               </div>
 
               {filterSettings.jitter.style === 'ascii' && (
-                <label className="flex flex-1 min-w-[160px] items-center gap-2 text-[11px] text-[#9898A4]">
+                <label className="flex flex-1 min-w-[160px] items-center gap-2 text-[11px] text-[#8E8E98]">
                   <span className="shrink-0">字符</span>
                   <input
                     type="text"
@@ -664,13 +671,13 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                       onUpdateJitter('customChars', e.target.value)
                     }
                     placeholder=".:-=+*#%@"
-                    className="h-8 flex-1 rounded-sm border border-[#2E2E3A] bg-[#0C0C10] px-2 font-mono text-xs text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
+                    className="h-8 flex-1 rounded-[5px] border border-white/[0.08] bg-black/30 px-2 font-mono text-xs text-[#EDEDEA] focus:border-white/40 focus:outline-none"
                   />
                 </label>
               )}
 
               <div className="flex items-center gap-2">
-                <label className="flex items-center gap-1 text-[11px] text-[#9898A4]">
+                <label className="flex items-center gap-1 text-[11px] text-[#8E8E98]">
                   <span>前景</span>
                   <input
                     type="color"
@@ -678,10 +685,10 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                     onChange={(e) =>
                       onUpdateJitter('textColor', e.target.value)
                     }
-                    className="h-8 w-8 cursor-pointer rounded-sm border border-[#2F2F3B] bg-transparent p-0"
+                    className="h-8 w-8 studio-swatch"
                   />
                 </label>
-                <label className="flex items-center gap-1 text-[11px] text-[#9898A4]">
+                <label className="flex items-center gap-1 text-[11px] text-[#8E8E98]">
                   <span>背景</span>
                   <input
                     type="color"
@@ -689,16 +696,24 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                     onChange={(e) =>
                       onUpdateJitter('bgColor', e.target.value)
                     }
-                    className="h-8 w-8 cursor-pointer rounded-sm border border-[#2F2F3B] bg-transparent p-0"
+                    className="h-8 w-8 studio-swatch"
                   />
                 </label>
                 <button
                   type="button"
                   onClick={onSwapJitterColors}
                   aria-label="對調前背景色"
-                  className="flex h-8 w-8 items-center justify-center rounded-sm border border-[#2E2E3A] bg-[#18181F] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer"
+                  className="flex h-8 w-8 items-center justify-center rounded-[5px] border border-transparent bg-white/[0.06] text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer"
                 >
                   <ArrowLeftRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onRandomizeJitterColors}
+                  className="inline-flex h-8 items-center gap-1 rounded-[5px] border border-transparent bg-white/[0.06] px-2.5 text-[11px] font-medium text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer whitespace-nowrap"
+                >
+                  <Dices className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>隨機配色</span>
                 </button>
               </div>
             </div>
@@ -782,7 +797,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                 <button
                   type="button"
                   onClick={onRandomizeStrokeColors}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-[#2E2E3A] bg-[#17171E] px-2.5 text-[11px] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-transparent bg-white/[0.06] px-2.5 text-[11px] text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer whitespace-nowrap"
                 >
                   <Dices className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>隨機配色</span>
@@ -792,7 +807,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                   onClick={() =>
                     onResetStrokeLayers(filterSettings.strokes.layerCount)
                   }
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-[#2E2E3A] bg-[#17171E] px-2.5 text-[11px] text-[#D4D4DC] hover:border-[var(--accent)] cursor-pointer whitespace-nowrap"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-transparent bg-white/[0.06] px-2.5 text-[11px] text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer whitespace-nowrap"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>重設</span>
@@ -800,15 +815,15 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2 border-t border-[#22222A] pt-2.5">
+            <div className="space-y-2 border-t border-white/[0.07] pt-2.5">
               {filterSettings.strokes.layers
                 .slice(0, filterSettings.strokes.layerCount)
                 .map((layer, idx) => (
                   <div
                     key={idx}
-                    className="grid grid-cols-[52px_1fr_auto_auto] items-center gap-2.5 rounded-md border border-[#24242E] bg-[#141419] px-2.5 py-1.5"
+                    className="grid grid-cols-[52px_1fr_auto_auto] items-center gap-2.5 rounded-md border border-transparent bg-white/[0.04] px-2.5 py-1.5"
                   >
-                    <span className="font-mono-tabular text-[11px] text-[#C8C8D2]">
+                    <span className="font-mono-tabular text-[11px] text-[#C4C4CC]">
                       L{idx + 1} · {Math.round(layer.threshold)}
                     </span>
                     <input
@@ -825,7 +840,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                       aria-label={`圖層 ${idx + 1} 亮度閾值`}
                       className="studio-slider"
                     />
-                    <label className="flex items-center gap-1 text-[10px] text-[#9898A4]">
+                    <label className="flex items-center gap-1 text-[10px] text-[#8E8E98]">
                       <span>填</span>
                       <input
                         type="color"
@@ -833,10 +848,10 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                         onChange={(e) =>
                           onUpdateStrokeLayer(idx, {fill: e.target.value})
                         }
-                        className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                        className="h-6 w-7 studio-swatch"
                       />
                     </label>
-                    <label className="flex items-center gap-1 text-[10px] text-[#9898A4]">
+                    <label className="flex items-center gap-1 text-[10px] text-[#8E8E98]">
                       <span>線</span>
                       <input
                         type="color"
@@ -844,7 +859,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                         onChange={(e) =>
                           onUpdateStrokeLayer(idx, {stroke: e.target.value})
                         }
-                        className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                        className="h-6 w-7 studio-swatch"
                       />
                     </label>
                   </div>
@@ -886,33 +901,33 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#22222A] pt-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.07] pt-2.5">
               <div className="flex flex-wrap items-center gap-2.5">
-                <label className="flex items-center gap-1.5 text-[11px] text-[#C8C8D2]">
+                <label className="flex items-center gap-1.5 text-[11px] text-[#C4C4CC]">
                   <span>線色</span>
                   <input
                     type="color"
                     value={filterSettings.pbn.strokeColor}
                     onChange={(e) => onUpdatePbn('strokeColor', e.target.value)}
-                    className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                    className="h-6 w-7 studio-swatch"
                   />
                 </label>
-                <label className="flex items-center gap-1.5 text-[11px] text-[#C8C8D2]">
+                <label className="flex items-center gap-1.5 text-[11px] text-[#C4C4CC]">
                   <span>字色</span>
                   <input
                     type="color"
                     value={filterSettings.pbn.textColor}
                     onChange={(e) => onUpdatePbn('textColor', e.target.value)}
-                    className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                    className="h-6 w-7 studio-swatch"
                   />
                 </label>
-                <label className="flex items-center gap-1.5 text-[11px] text-[#C8C8D2]">
+                <label className="flex items-center gap-1.5 text-[11px] text-[#C4C4CC]">
                   <span>底色</span>
                   <input
                     type="color"
                     value={filterSettings.pbn.bgColor}
                     onChange={(e) => onUpdatePbn('bgColor', e.target.value)}
-                    className="h-6 w-7 cursor-pointer rounded-sm border border-[#343440] bg-transparent p-0"
+                    className="h-6 w-7 studio-swatch"
                   />
                 </label>
                 <select
@@ -921,7 +936,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                     onUpdatePbn('font', e.target.value as PbnFontFamily)
                   }
                   aria-label="標籤字體"
-                  className="min-h-[30px] rounded-md border border-[#2E2E3A] bg-[#15151B] px-2 text-xs text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
+                  className="min-h-[30px] rounded-md border border-transparent bg-white/[0.06] px-2 text-xs text-[#EDEDEA] focus:border-white/40 focus:outline-none"
                 >
                   {PBN_FONTS.map((f) => (
                     <option key={f.id} value={f.id}>
@@ -931,22 +946,40 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                 </select>
               </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdatePbn('fillAll', !filterSettings.pbn.fillAll)
-                }
-                className={`min-h-[30px] rounded-md border px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  filterSettings.pbn.fillAll
-                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[#0A0A0C]'
-                    : 'border-[#2E2E3A] bg-[#17171E] text-[#D4D4DC]'
-                }`}
-              >
-                {filterSettings.pbn.fillAll ? '已填色' : '填滿色塊'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onRandomizePbnColors}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-transparent bg-white/[0.06] px-2.5 text-[11px] text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer whitespace-nowrap"
+                >
+                  <Dices className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>隨機配色</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onResetPbnColors}
+                  aria-label="重設原圖配色"
+                  className="flex min-h-[30px] w-8 items-center justify-center rounded-md border border-transparent bg-white/[0.06] text-[#D4D4CE] hover:bg-white/[0.12] hover:border-white/25 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdatePbn('fillAll', !filterSettings.pbn.fillAll)
+                  }
+                  className={`min-h-[30px] rounded-md border px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    filterSettings.pbn.fillAll
+                      ? 'border-[#EDEDEA] bg-[#EDEDEA] text-[#0D0D0F]'
+                      : 'border-transparent bg-white/[0.06] text-[#D4D4CE]'
+                  }`}
+                >
+                  {filterSettings.pbn.fillAll ? '已填色' : '填滿色塊'}
+                </button>
+              </div>
             </div>
 
-            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-[#22222A] pt-2">
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-t border-white/[0.07] pt-2">
               {Array.from({length: Math.min(10, filterSettings.pbn.colors)}, (_, i) => {
                 const ov = filterSettings.pbn.layerOverrides[i];
                 const isFilled =
@@ -954,7 +987,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                 return (
                   <div
                     key={i}
-                    className="flex shrink-0 items-center gap-1 rounded-sm border border-[#262630] bg-[#141419] px-1.5 py-1"
+                    className="flex shrink-0 items-center gap-1 rounded-[5px] border border-transparent bg-white/[0.04] px-1.5 py-1"
                   >
                     <input
                       type="checkbox"
@@ -973,7 +1006,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                         onUpdatePbnLayerOverride(i, {label: e.target.value})
                       }
                       aria-label={`區間 ${i + 1} 標籤`}
-                      className="h-6 w-8 rounded-[2px] border border-[#2E2E3A] bg-[#0C0C10] text-center font-mono text-[11px] text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
+                      className="h-6 w-8 rounded-[2px] border border-white/[0.08] bg-black/30 text-center font-mono text-[11px] text-[#EDEDEA] focus:border-white/40 focus:outline-none"
                     />
                     <input
                       type="color"
@@ -985,7 +1018,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                         })
                       }
                       aria-label={`區間 ${i + 1} 顏色`}
-                      className="h-5 w-5 cursor-pointer rounded-[2px] border border-[#343440] bg-transparent p-0"
+                      className="h-5 w-5 studio-swatch"
                     />
                   </div>
                 );
@@ -1007,12 +1040,12 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                     onClick={() => onSelectPreset(preset)}
                     className={`flex min-h-[52px] min-w-[126px] shrink-0 flex-col justify-between rounded-md border px-3 py-2 text-left transition-colors cursor-pointer ${
                       active
-                        ? 'border-[var(--accent)] bg-[#1A1A22]'
-                        : 'border-[#262630] bg-[#15151B] hover:border-[#3E3E4C]'
+                        ? 'border-[#EDEDEA]/45 bg-white/[0.08]'
+                        : 'border-transparent bg-white/[0.05] hover:bg-white/[0.1]'
                     }`}
                   >
                     <div className="flex w-full items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-[#F4F4F5]">
+                      <span className="truncate text-xs font-semibold text-[#EDEDEA]">
                         {preset.name}
                       </span>
                       <span
@@ -1020,7 +1053,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                         style={{backgroundColor: preset.accent}}
                       />
                     </div>
-                    <span className="text-[10px] text-[#8E8E9B]">
+                    <span className="text-[10px] text-[#868690]">
                       {preset.subtitle}
                     </span>
                   </button>
@@ -1034,8 +1067,8 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                     key={preset.id}
                     className={`flex min-h-[52px] shrink-0 items-center gap-1 rounded-md border px-2.5 py-2 ${
                       active
-                        ? 'border-[var(--accent)] bg-[#1A1A22]'
-                        : 'border-[#262630] bg-[#15151B]'
+                        ? 'border-[#EDEDEA]/45 bg-white/[0.08]'
+                        : 'border-transparent bg-white/[0.05]'
                     }`}
                   >
                     <button
@@ -1043,10 +1076,10 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                       onClick={() => onSelectPreset(preset)}
                       className="min-w-[80px] text-left cursor-pointer"
                     >
-                      <div className="truncate text-xs font-semibold text-[#F4F4F5]">
+                      <div className="truncate text-xs font-semibold text-[#EDEDEA]">
                         {preset.name}
                       </div>
-                      <div className="text-[10px] text-[#8E8E9B]">
+                      <div className="text-[10px] text-[#868690]">
                         {preset.subtitle}
                       </div>
                     </button>
@@ -1054,7 +1087,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                       type="button"
                       onClick={() => onDeletePreset(preset.id)}
                       aria-label={`刪除 ${preset.name}`}
-                      className="flex h-7 w-7 items-center justify-center rounded-sm text-[#8E8E9B] hover:text-rose-400 cursor-pointer"
+                      className="flex h-7 w-7 items-center justify-center rounded-[5px] text-[#868690] hover:text-rose-400 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1065,7 +1098,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
 
             <form
               onSubmit={handleSaveSubmit}
-              className="flex items-center gap-2 border-t border-[#22222A] pt-2.5"
+              className="flex items-center gap-2 border-t border-white/[0.07] pt-2.5"
             >
               <input
                 type="text"
@@ -1073,7 +1106,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                 onChange={(e) => setNewPresetName(e.target.value)}
                 placeholder="將目前參數存為自訂配方..."
                 maxLength={28}
-                className="min-h-[38px] flex-1 rounded-md border border-[#2A2A34] bg-[#0B0B0F] px-3 text-xs text-[#F4F4F5] placeholder-[#6E6E7C] focus:border-[var(--accent)] focus:outline-none"
+                className="min-h-[38px] flex-1 rounded-md border border-white/[0.08] bg-black/30 px-3 text-xs text-[#EDEDEA] placeholder-[#6E6E7C] focus:border-white/40 focus:outline-none"
               />
               <button
                 type="submit"
@@ -1103,8 +1136,8 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                       }
                       className={`min-h-[34px] rounded-md border px-2.5 text-[11px] font-medium whitespace-nowrap cursor-pointer ${
                         active
-                          ? 'border-[var(--accent)] bg-[#1A1A22] text-[var(--accent)]'
-                          : 'border-[#262630] bg-[#15151B] text-[#C8C8D2] hover:border-[#3E3E4C]'
+                          ? 'border-[#EDEDEA]/60 bg-white/[0.12] text-[#EDEDEA]'
+                          : 'border-transparent bg-white/[0.05] text-[#C4C4CC] hover:bg-white/[0.1]'
                       }`}
                     >
                       {opt.label}
@@ -1118,24 +1151,24 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                 role="switch"
                 aria-checked={frameSettings.enabled}
                 onClick={() => onUpdateFrame('enabled', !frameSettings.enabled)}
-                className={`inline-flex min-h-[34px] items-center gap-2 rounded-md border px-3 text-[11px] font-semibold cursor-pointer ${
+                className={`inline-flex min-h-[34px] items-center gap-2 rounded-md border px-3 text-[11px] font-medium tracking-wide cursor-pointer ${
                   frameSettings.enabled
-                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[#0A0A0C]'
-                    : 'border-[#2E2E3A] bg-[#15151B] text-[#D4D4DC]'
+                    ? 'border-[#EDEDEA] bg-[#EDEDEA] text-[#0D0D0F]'
+                    : 'border-transparent bg-white/[0.06] text-[#D4D4CE]'
                 }`}
               >
                 <span>{frameSettings.enabled ? '海報框已開啟' : '開啟海報框'}</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 border-t border-[#22222A] pt-2.5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
+            <div className="grid grid-cols-1 gap-3 border-t border-white/[0.07] pt-2.5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
               <input
                 type="text"
                 value={frameSettings.title}
                 onChange={(e) => onUpdateFrame('title', e.target.value)}
                 maxLength={24}
                 placeholder="底部主標題（例：OU / PROCESS）"
-                className="min-h-[36px] rounded-md border border-[#2A2A34] bg-[#0B0B0F] px-3 text-xs text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
+                className="min-h-[36px] rounded-md border border-white/[0.08] bg-black/30 px-3 text-xs text-[#EDEDEA] focus:border-white/40 focus:outline-none"
               />
               <input
                 type="text"
@@ -1143,7 +1176,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                 onChange={(e) => onUpdateFrame('subtitle', e.target.value)}
                 maxLength={28}
                 placeholder="頂部副標（例：REALTIME CAPTURE）"
-                className="min-h-[36px] rounded-md border border-[#2A2A34] bg-[#0B0B0F] px-3 text-xs text-[#F4F4F5] focus:border-[var(--accent)] focus:outline-none"
+                className="min-h-[36px] rounded-md border border-white/[0.08] bg-black/30 px-3 text-xs text-[#EDEDEA] focus:border-white/40 focus:outline-none"
               />
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
@@ -1158,10 +1191,10 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
                       key={opt.key}
                       type="button"
                       onClick={() => onUpdateFrame(opt.key, !on)}
-                      className={`min-h-[34px] rounded-sm border px-2.5 text-[11px] font-medium cursor-pointer ${
+                      className={`min-h-[34px] rounded-[5px] border px-2.5 text-[11px] font-medium cursor-pointer ${
                         on
-                          ? 'border-[var(--accent)] bg-[#1A1A22] text-[var(--accent)]'
-                          : 'border-[#262630] bg-[#15151B] text-[#8E8E9B]'
+                          ? 'border-[#EDEDEA]/60 bg-white/[0.12] text-[#EDEDEA]'
+                          : 'border-transparent bg-white/[0.05] text-[#868690]'
                       }`}
                     >
                       {opt.label}

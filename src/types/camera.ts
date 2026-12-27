@@ -23,6 +23,7 @@ export interface CameraLensInfo {
   shortLabel: string;
   approxMultiplier: number;
   facing: 'environment' | 'user';
+  autoSwitchable?: boolean;
 }
 
 export interface FilmStockConfig {
