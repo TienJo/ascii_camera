@@ -13,6 +13,57 @@ export type MediaSourceMode = 'camera' | 'sample' | 'upload';
 
 export type CaptureMode = 'photo' | 'video';
 
+export type WorkspaceMode = 'art' | 'film';
+
+export type FilmFocalLength = 24 | 28 | 35 | 40 | 50 | 85;
+
+export interface FilmStockConfig {
+  id: string;
+  shortLabel: string;
+  name: string;
+  cameraLabel: string;
+  focalLength: FilmFocalLength;
+  exposure: number;
+  contrast: number;
+  saturation: number;
+  blackPoint: number;
+  whitePoint: number;
+  gamma: [number, number, number];
+  matrix: [
+    number, number, number,
+    number, number, number,
+    number, number, number,
+  ];
+  shadowTint: [number, number, number];
+  highlightTint: [number, number, number];
+  blueShift: number;
+  greenShift: number;
+  warmShift: number;
+  monochrome: boolean;
+  bwWeights?: [number, number, number];
+  grainAmount: number;
+  grainSize: number;
+  halation: number;
+  vignette: number;
+}
+
+export interface FilmSettings {
+  stockId: string;
+  focalLength: FilmFocalLength;
+  /** Additional EV adjustment (-1.5 .. +1.5, default 0) */
+  exposure: number;
+  /** Contrast multiplier (0.5 .. 1.6, default 1.0) */
+  contrast: number;
+  /** Grain intensity (0 .. 1) */
+  grain: number;
+  /** Optical vignette intensity (0 .. 1) */
+  vignette: number;
+  /** Red/orange halation intensity (0 .. 1) */
+  halation: number;
+  /** White balance temperature shift (-1 .. +1, default 0) */
+  temperature: number;
+}
+
 export interface LayerConfig {
   char: string;
   textColor: string;

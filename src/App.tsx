@@ -10,7 +10,9 @@ import {
 import {BottomDockPanel} from './components/BottomDockPanel';
 import {CameraCanvas, CameraCanvasHandle} from './components/CameraCanvas';
 import {CaptureModal} from './components/CaptureModal';
+import {FilmParamsPanel} from './components/FilmParamsPanel';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
+import {FILM_STOCKS, getFilmStockById} from './data/filmStocks';
 import {
   BUILTIN_PRESETS,
   cloneFilterSettings,
@@ -28,6 +30,7 @@ import {
   CapturedItem,
   DitherSettings,
   EngineMode,
+  FilmSettings,
   FilterPreset,
   FilterSettings,
   FrameSettings,
@@ -39,6 +42,7 @@ import {
   PbnSettings,
   StrokeLayerConfig,
   ThresholdSettings,
+  WorkspaceMode,
 } from './types/camera';
 import {saveMediaBlob} from './utils/saveMedia';
 
@@ -73,6 +77,21 @@ export default function App() {
     BUILTIN_PRESETS[0].id
   );
 
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('art');
+  const [filmSettings, setFilmSettings] = useState<FilmSettings>(() => {
+    const initial = FILM_STOCKS[0];
+    return {
+      stockId: initial.id,
+      focalLength: initial.focalLength,
+      exposure: 0,
+      contrast: 1,
+      grain: initial.grainAmount,
+      vignette: initial.vignette,
+      halation: initial.halation,
+      temperature: 0,
+    };
+  });
+
   // Expandable parameter panel (toggled by the tiny borderless icon above modes)
   const [paramsOpen, setParamsOpen] = useState(false);
 
@@ -99,11 +118,51 @@ export default function App() {
 
   const fallbackSample = SAMPLE_SCENES[0];
 
+  const activeFilmStock = useMemo(
+    () => getFilmStockById(filmSettings.stockId),
+    [filmSettings.stockId]
+  );
+
   const activeModeLabel = useMemo(
     () =>
       ENGINE_MODES.find((m) => m.id === filterSettings.mode)?.label ?? '文字',
     [filterSettings.mode]
   );
+
+  const handleSelectFilmStock = useCallback((stockId: string) => {
+    const stock = getFilmStockById(stockId);
+    setFilmSettings({
+      stockId: stock.id,
+      focalLength: stock.focalLength,
+      exposure: 0,
+      contrast: 1,
+      grain: stock.grainAmount,
+      vignette: stock.vignette,
+      halation: stock.halation,
+      temperature: 0,
+    });
+  }, []);
+
+  const handleUpdateFilm = useCallback(
+    <K extends keyof FilmSettings>(key: K, value: FilmSettings[K]) => {
+      setFilmSettings((prev) => ({...prev, [key]: value}));
+    },
+    []
+  );
+
+  const handleResetFilm = useCallback(() => {
+    const stock = getFilmStockById(filmSettings.stockId);
+    setFilmSettings({
+      stockId: stock.id,
+      focalLength: stock.focalLength,
+      exposure: 0,
+      contrast: 1,
+      grain: stock.grainAmount,
+      vignette: stock.vignette,
+      halation: stock.halation,
+      temperature: 0,
+    });
+  }, [filmSettings.stockId]);
 
   useEffect(() => {
     if (sourceMode === 'upload') {
@@ -459,13 +518,23 @@ export default function App() {
   );
 
   const activePresetLabel = useMemo(() => {
+    if (workspaceMode === 'film') {
+      return `${activeFilmStock.name} (${filmSettings.focalLength}mm)`;
+    }
     if (activePresetId) {
       const all = [...customPresets, ...BUILTIN_PRESETS];
       const match = all.find((p) => p.id === activePresetId);
       if (match) return match.name;
     }
     return activeModeLabel;
-  }, [activePresetId, customPresets, activeModeLabel]);
+  }, [
+    workspaceMode,
+    activeFilmStock.name,
+    filmSettings.focalLength,
+    activePresetId,
+    customPresets,
+    activeModeLabel,
+  ]);
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -701,6 +770,8 @@ export default function App() {
             facingMode={facingMode}
             cameraRetryKey={cameraRetryKey}
             isPaused={Boolean(selectedCapture)}
+            workspaceMode={workspaceMode}
+            filmSettings={filmSettings}
             filterSettings={filterSettings}
             frameSettings={frameSettings}
             coordinatesText={coordinatesText}
@@ -762,7 +833,15 @@ export default function App() {
       {/* === SOLID BLACK BOTTOM DOCK (param icon, panel, mode bar, shutter row) === */}
       <footer className="shrink-0 bg-[#0B0B0E] pb-[max(0.625rem,env(safe-area-inset-bottom))]">
         {/* Expandable Parameter Panel (opens only when tapping the tiny icon) */}
-        {paramsOpen && (
+        {paramsOpen && workspaceMode === 'film' && (
+          <FilmParamsPanel
+            filmSettings={filmSettings}
+            onUpdate={handleUpdateFilm}
+            onReset={handleResetFilm}
+          />
+        )}
+
+        {paramsOpen && workspaceMode === 'art' && (
           <BottomDockPanel
             section="params"
             activePresetId={activePresetId}
@@ -797,14 +876,39 @@ export default function App() {
           />
         )}
 
-        {/* Tiny borderless parameter icon directly above the mode tabs */}
-        <div className="flex items-center justify-center pt-1.5 pb-0.5">
+        {/* Dual Workspace Switcher (藝術 | 底片) + Tiny borderless parameter icon */}
+        <div className="mx-auto grid max-w-xl grid-cols-[1fr_auto_1fr] items-center px-4 pt-1.5 pb-0.5">
+          <div className="flex items-center gap-3 justify-self-start">
+            <button
+              type="button"
+              onClick={() => setWorkspaceMode('art')}
+              className={`text-[11px] font-semibold tracking-wider transition-colors cursor-pointer ${
+                workspaceMode === 'art'
+                  ? 'text-white'
+                  : 'text-[#6E6E7B] hover:text-[#B4B4C2]'
+              }`}
+            >
+              藝術
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceMode('film')}
+              className={`text-[11px] font-semibold tracking-wider transition-colors cursor-pointer ${
+                workspaceMode === 'film'
+                  ? 'text-white'
+                  : 'text-[#6E6E7B] hover:text-[#B4B4C2]'
+              }`}
+            >
+              底片
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setParamsOpen((prev) => !prev)}
-            aria-label={`${activeModeLabel}參數`}
+            aria-label={workspaceMode === 'film' ? '底片參數' : `${activeModeLabel}參數`}
             aria-expanded={paramsOpen}
-            className="flex h-7 w-10 items-center justify-center text-white/90 transition-transform hover:text-white active:scale-90 cursor-pointer"
+            className="flex h-7 w-10 items-center justify-center justify-self-center text-white/90 transition-transform hover:text-white active:scale-90 cursor-pointer"
           >
             {paramsOpen ? (
               <ChevronDown className="h-4 w-4" aria-hidden="true" />
@@ -812,39 +916,85 @@ export default function App() {
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
             )}
           </button>
-        </div>
 
-        {/* Scrollable 7-Mode Selector Strip on solid black background */}
-        <div
-          role="tablist"
-          aria-label="濾鏡模式選擇"
-          className="no-scrollbar overflow-x-auto px-2 pb-1.5"
-        >
-          <div className="mx-auto flex w-max min-w-full items-center justify-center gap-0.5">
-            {ENGINE_MODES.map((mode) => {
-              const active = filterSettings.mode === mode.id;
-              return (
-                <button
-                  key={mode.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => handleSwitchMode(mode.id)}
-                  className={`relative flex min-h-[34px] min-w-[52px] shrink-0 items-center justify-center px-3 text-xs font-semibold tracking-wide transition-colors whitespace-nowrap cursor-pointer ${
-                    active
-                      ? 'text-white'
-                      : 'text-[#8C8C99] hover:text-[#E4E4EA]'
-                  }`}
-                >
-                  <span>{mode.label}</span>
-                  {active && (
-                    <span className="absolute right-3 bottom-0.5 left-3 h-[2px] rounded-full bg-white" />
-                  )}
-                </button>
-              );
-            })}
+          <div className="justify-self-end font-mono-tabular text-[10px] text-[#7E7E8B]">
+            {workspaceMode === 'film' ? `${filmSettings.focalLength}mm` : ''}
           </div>
         </div>
+
+        {/* Scrollable Mode / Film Stock Strip on solid black background */}
+        {workspaceMode === 'art' ? (
+          <div
+            role="tablist"
+            aria-label="藝術濾鏡模式"
+            className="no-scrollbar overflow-x-auto px-2 pb-1.5"
+          >
+            <div className="mx-auto flex w-max min-w-full items-center justify-center gap-0.5">
+              {ENGINE_MODES.map((mode) => {
+                const active = filterSettings.mode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleSwitchMode(mode.id)}
+                    className={`relative flex min-h-[34px] min-w-[52px] shrink-0 items-center justify-center px-3 text-xs font-semibold tracking-wide transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'text-white'
+                        : 'text-[#8C8C99] hover:text-[#E4E4EA]'
+                    }`}
+                  >
+                    <span>{mode.label}</span>
+                    {active && (
+                      <span className="absolute right-3 bottom-0.5 left-3 h-[2px] rounded-full bg-white" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div
+            role="tablist"
+            aria-label="經典底片相機"
+            className="no-scrollbar overflow-x-auto px-2 pb-1.5"
+          >
+            <div className="mx-auto flex w-max min-w-full items-center justify-center gap-1">
+              {FILM_STOCKS.map((stock) => {
+                const active = filmSettings.stockId === stock.id;
+                return (
+                  <button
+                    key={stock.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleSelectFilmStock(stock.id)}
+                    className={`relative flex min-h-[38px] min-w-[54px] shrink-0 flex-col items-center justify-center px-2.5 transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'text-white'
+                        : 'text-[#8C8C99] hover:text-[#E4E4EA]'
+                    }`}
+                  >
+                    <span className="text-[11px] font-semibold tracking-wide leading-tight">
+                      {stock.shortLabel}
+                    </span>
+                    <span
+                      className={`font-mono-tabular text-[9px] leading-tight ${
+                        active ? 'text-[#B8B8C4]' : 'text-[#5C5C68]'
+                      }`}
+                    >
+                      {stock.focalLength}mm
+                    </span>
+                    {active && (
+                      <span className="absolute right-2.5 bottom-0 left-2.5 h-[2px] rounded-full bg-white" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Primary Shutter Bar */}
         <div className="mx-auto grid max-w-xl grid-cols-[1fr_auto_1fr] items-center px-5 pt-2 pb-1">

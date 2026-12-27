@@ -7,13 +7,20 @@ import {
 } from 'react';
 import {AsciiShaderEngine} from '../engine/asciiShader';
 import {DitherRenderer} from '../engine/ditherRenderer';
+import {FilmShaderEngine} from '../engine/filmShader';
 import {PbnRenderer} from '../engine/pbnRenderer';
 import {
   composePosterFrame,
   computeCanvasDimensions,
   drawOriginalSnapshot,
 } from '../engine/posterCompositor';
-import {FilterSettings, FrameSettings, MediaSourceMode} from '../types/camera';
+import {
+  FilmSettings,
+  FilterSettings,
+  FrameSettings,
+  MediaSourceMode,
+  WorkspaceMode,
+} from '../types/camera';
 
 export interface PhotoCaptureResult {
   blob: Blob;
@@ -50,6 +57,8 @@ interface CameraCanvasProps {
   facingMode: 'environment' | 'user';
   cameraRetryKey?: number;
   isPaused?: boolean;
+  workspaceMode?: WorkspaceMode;
+  filmSettings?: FilmSettings;
   filterSettings: FilterSettings;
   frameSettings: FrameSettings;
   coordinatesText: string;
@@ -87,6 +96,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       facingMode,
       cameraRetryKey = 0,
       isPaused = false,
+      workspaceMode = 'art',
+      filmSettings,
       filterSettings,
       frameSettings,
       coordinatesText,
@@ -98,9 +109,11 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
   ) => {
     const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const filmCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const ditherCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const extra2dCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const engineRef = useRef<AsciiShaderEngine | null>(null);
+    const filmEngineRef = useRef<FilmShaderEngine | null>(null);
     const ditherEngineRef = useRef<DitherRenderer | null>(null);
     const pbnEngineRef = useRef<PbnRenderer | null>(null);
 
@@ -109,6 +122,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const streamRef = useRef<MediaStream | null>(null);
 
     const settingsRef = useRef(filterSettings);
+    const workspaceRef = useRef<WorkspaceMode>(workspaceMode);
+    const filmSettingsRef = useRef<FilmSettings | undefined>(filmSettings);
     const frameRef = useRef(frameSettings);
     const coordRef = useRef(coordinatesText);
     const modeRef = useRef(sourceMode);
@@ -130,6 +145,14 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     useEffect(() => {
       settingsRef.current = filterSettings;
     }, [filterSettings]);
+
+    useEffect(() => {
+      workspaceRef.current = workspaceMode;
+    }, [workspaceMode]);
+
+    useEffect(() => {
+      filmSettingsRef.current = filmSettings;
+    }, [filmSettings]);
 
     useEffect(() => {
       frameRef.current = frameSettings;
@@ -181,9 +204,11 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
 
     useEffect(() => {
       const glCanvas = document.createElement('canvas');
+      const filmCanvas = document.createElement('canvas');
       const ditherCanvas = document.createElement('canvas');
       const extra2dCanvas = document.createElement('canvas');
       glCanvasRef.current = glCanvas;
+      filmCanvasRef.current = filmCanvas;
       ditherCanvasRef.current = ditherCanvas;
       extra2dCanvasRef.current = extra2dCanvas;
 
@@ -194,6 +219,12 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       }
       try {
         pbnEngineRef.current = new PbnRenderer();
+      } catch {
+        // Handled gracefully if unavailable
+      }
+
+      try {
+        filmEngineRef.current = new FilmShaderEngine(filmCanvas);
       } catch {
         // Handled gracefully if unavailable
       }
@@ -210,6 +241,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       return () => {
         engineRef.current?.dispose();
         engineRef.current = null;
+        filmEngineRef.current?.dispose();
+        filmEngineRef.current = null;
         ditherEngineRef.current = null;
         pbnEngineRef.current = null;
       };
@@ -364,18 +397,22 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           }
 
           const engine = engineRef.current;
+          const filmEngine = filmEngineRef.current;
           const ditherEngine = ditherEngineRef.current;
           const pbnEngine = pbnEngineRef.current;
           const displayCanvas = displayCanvasRef.current;
           const glCanvas = glCanvasRef.current;
+          const filmCanvas = filmCanvasRef.current;
           const ditherCanvas = ditherCanvasRef.current;
           const extra2dCanvas = extra2dCanvasRef.current;
 
-          if (displayCanvas && glCanvas && ditherCanvas && extra2dCanvas) {
+          if (displayCanvas && glCanvas && filmCanvas && ditherCanvas && extra2dCanvas) {
             const active = getActiveSource();
             if (active) {
               const fs = frameRef.current;
               const st = settingsRef.current;
+              const ws = workspaceRef.current;
+              const filmCfg = filmSettingsRef.current;
               const dims = computeCanvasDimensions(
                 fs.aspectRatio,
                 active.width,
@@ -399,7 +436,18 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
               const innerH = Math.max(64, dims.height - padX * 2 - headerH - footerH);
 
               let renderedCanvas: HTMLCanvasElement | null = null;
-              if (st.mode === 'dither' && ditherEngine) {
+              if (ws === 'film' && filmEngine && filmCfg) {
+                filmEngine.render(
+                  active.el,
+                  active.width,
+                  active.height,
+                  innerW,
+                  innerH,
+                  filmCfg,
+                  active.mirror
+                );
+                renderedCanvas = filmCanvas;
+              } else if (st.mode === 'dither' && ditherEngine) {
                 ditherEngine.render(
                   active.el,
                   active.width,
@@ -476,18 +524,22 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     useImperativeHandle(ref, () => ({
       capturePhoto: async () => {
         const engine = engineRef.current;
+        const filmEngine = filmEngineRef.current;
         const ditherEngine = ditherEngineRef.current;
         const pbnEngine = pbnEngineRef.current;
         const glCanvas = glCanvasRef.current;
+        const filmCanvas = filmCanvasRef.current;
         const ditherCanvas = ditherCanvasRef.current;
         const extra2dCanvas = extra2dCanvasRef.current;
-        if (!glCanvas || !ditherCanvas || !extra2dCanvas) return null;
+        if (!glCanvas || !filmCanvas || !ditherCanvas || !extra2dCanvas) return null;
 
         const active = getActiveSource();
         if (!active) return null;
 
         const fs = frameRef.current;
         const st = settingsRef.current;
+        const ws = workspaceRef.current;
+        const filmCfg = filmSettingsRef.current;
         const hiDims = computeCanvasDimensions(
           fs.aspectRatio,
           active.width,
@@ -503,7 +555,18 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         const innerH = Math.max(64, hiDims.height - padX * 2 - headerH - footerH);
 
         let renderedCanvas: HTMLCanvasElement | null = null;
-        if (st.mode === 'dither' && ditherEngine) {
+        if (ws === 'film' && filmEngine && filmCfg) {
+          filmEngine.render(
+            active.el,
+            active.width,
+            active.height,
+            innerW,
+            innerH,
+            filmCfg,
+            active.mirror
+          );
+          renderedCanvas = filmCanvas;
+        } else if (st.mode === 'dither' && ditherEngine) {
           ditherEngine.render(
             active.el,
             active.width,
