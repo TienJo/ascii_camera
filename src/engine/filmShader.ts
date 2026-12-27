@@ -38,8 +38,11 @@ uniform vec3 uHighlightTint;
 uniform float uBlueShift;
 uniform float uGreenShift;
 uniform float uWarmShift;
+uniform float uIrShift;
 uniform float uMonochrome;
 uniform vec3 uBwWeights;
+uniform vec3 uMonoShadow;
+uniform vec3 uMonoHighlight;
 
 // Optical film artifacts
 uniform float uGrainAmount;
@@ -51,9 +54,8 @@ vec2 mapCoverUv(vec2 uv) {
   float canvasAspect = uResolution.x / max(uResolution.y, 1.0);
   float sourceAspect = uSourceSize.x / max(uSourceSize.y, 1.0);
   vec2 centered = uv - 0.5;
-  // Flip Y so top-left of canvas matches top-left of video/image
   centered.y = -centered.y;
-  // Apply fixed focal-length optical crop (relative to ~24mm smartphone base)
+  // Remaining digital crop (hardware lens zoom handles primary focal length sharply)
   centered /= max(uCropScale, 1.0);
   if (sourceAspect > canvasAspect) {
     centered.x *= canvasAspect / sourceAspect;
@@ -73,7 +75,6 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-// Smooth organic value noise for clumped silver-halide film grain
 float grainNoise(vec2 px, float grainSize, float seed) {
   vec2 g = px / max(grainSize, 0.75);
   vec2 i = floor(g);
@@ -89,7 +90,6 @@ float grainNoise(vec2 px, float grainSize, float seed) {
 float sCurve(float x, float contrast) {
   x = clamp(x, 0.0, 1.0);
   float centered = x - 0.5;
-  // Smooth filmic shoulder & toe response
   float curved = 0.5 + tanh(centered * contrast * 2.0) / (2.0 * tanh(contrast));
   return clamp(curved, 0.0, 1.0);
 }
@@ -100,30 +100,30 @@ vec3 applySelectiveShifts(vec3 c, float blueShift, float greenShift, float warmS
   float chroma = mx - mn;
   if (chroma < 0.01) return c;
 
-  // Blue -> cyan/steel-blue (Classic Chrome / CineStill / Kodachrome sky)
-  float blueMask = clamp((c.b - max(c.r, c.g * 0.92)) * 2.2, 0.0, 1.0);
-  c.g += blueMask * blueShift * 0.14;
-  c.r -= blueMask * blueShift * 0.10;
-  c.b -= blueMask * blueShift * 0.05;
+  // Blue -> cyan/steel-blue
+  float blueMask = clamp((c.b - max(c.r, c.g * 0.90)) * 2.4, 0.0, 1.0);
+  c.g += blueMask * blueShift * 0.18;
+  c.r -= blueMask * blueShift * 0.14;
+  c.b -= blueMask * blueShift * 0.06;
 
-  // Green -> olive/earthy (positive) or deeper emerald (negative, e.g. Velvia)
-  float greenMask = clamp((c.g - max(c.r * 0.96, c.b * 0.96)) * 2.4, 0.0, 1.0);
+  // Green -> olive/earthy (positive) or deep emerald (negative)
+  float greenMask = clamp((c.g - max(c.r * 0.94, c.b * 0.94)) * 2.5, 0.0, 1.0);
   if (greenShift > 0.0) {
-    c.r += greenMask * greenShift * 0.16;
-    c.b -= greenMask * greenShift * 0.10;
-    c.g -= greenMask * greenShift * 0.06;
+    c.r += greenMask * greenShift * 0.22;
+    c.b -= greenMask * greenShift * 0.14;
+    c.g -= greenMask * greenShift * 0.08;
   } else {
     float e = -greenShift;
-    c.g += greenMask * e * 0.12;
-    c.r -= greenMask * e * 0.08;
-    c.b += greenMask * e * 0.04;
+    c.g += greenMask * e * 0.18;
+    c.r -= greenMask * e * 0.12;
+    c.b += greenMask * e * 0.06;
   }
 
-  // Warm skin / yellow / red bias (Portra / Gold / Kodachrome)
-  float warmMask = clamp((c.r - c.b) * 1.6, 0.0, 1.0);
-  c.r += warmMask * warmShift * 0.08;
-  c.g += warmMask * warmShift * 0.04;
-  c.b -= warmMask * warmShift * 0.06;
+  // Warm skin / yellow / red push
+  float warmMask = clamp((c.r - c.b) * 1.8, 0.0, 1.0);
+  c.r += warmMask * warmShift * 0.11;
+  c.g += warmMask * warmShift * 0.05;
+  c.b -= warmMask * warmShift * 0.09;
 
   return clamp(c, 0.0, 1.0);
 }
@@ -132,10 +132,10 @@ void main() {
   vec2 suv = mapCoverUv(vUv);
   vec3 col = texture(uSource, suv).rgb;
 
-  // 1. Halation glow (red/orange anti-halation back-scatter around bright lights)
+  // 1. Halation glow (signature red/orange bloom around highlights)
   if (uHalation > 0.01) {
     vec2 px = 1.0 / max(uResolution, vec2(1.0));
-    float radius = 3.2 * (uResolution.x / 720.0 + 0.5);
+    float radius = 3.8 * (uResolution.x / 720.0 + 0.5);
     vec3 glow = vec3(0.0);
     float totalW = 0.0;
     vec2 dirs[8] = vec2[8](
@@ -143,55 +143,58 @@ void main() {
       vec2(0.707, 0.707), vec2(-0.707, 0.707), vec2(0.707, -0.707), vec2(-0.707, -0.707)
     );
     for (int r = 1; r <= 3; r++) {
-      float rf = float(r) * radius * 1.35;
+      float rf = float(r) * radius * 1.4;
       float w = 1.0 / float(r);
       for (int i = 0; i < 8; i++) {
         vec2 off = dirs[i] * px * rf;
         vec3 s = texture(uSource, clamp(suv + off, vec2(0.001), vec2(0.999))).rgb;
         float lum = dot(s, vec3(0.299, 0.587, 0.114));
-        float hi = smoothstep(0.68, 0.98, lum);
+        float hi = smoothstep(0.60, 0.96, lum);
         glow += s * hi * w;
         totalW += w;
       }
     }
     glow /= max(totalW, 1.0);
-    // Rem-jet stripped halation shifts strongly red-orange (CineStill 800T signature)
-    vec3 halationTint = vec3(1.45, 0.36, 0.16);
-    col = 1.0 - (1.0 - col) * (1.0 - clamp(glow * halationTint * uHalation * 1.85, 0.0, 0.92));
+    vec3 halationTint = vec3(1.6, 0.34, 0.14);
+    col = 1.0 - (1.0 - col) * (1.0 - clamp(glow * halationTint * uHalation * 2.2, 0.0, 0.95));
   }
 
-  // 2. Exposure (EV stops) & subtle user white-balance temperature shift
+  // 2. Exposure & white balance temperature shift
   col *= exp2(uExposure);
-  col.r *= 1.0 + uTemp * 0.22;
-  col.b *= 1.0 - uTemp * 0.22;
+  col.r *= 1.0 + uTemp * 0.28;
+  col.b *= 1.0 - uTemp * 0.28;
   col = clamp(col, 0.0, 1.0);
 
-  // 3. Per-channel filmic gamma bias
+  // 3. Per-channel gamma curve
   col = pow(max(col, vec3(0.0001)), uGamma);
 
-  // 4. Stock-specific 3x3 dye matrix or panchromatic B&W weights
+  // 4. Stock-specific matrix, optional infrared foliage swap, or duotone monochrome
   if (uMonochrome > 0.5) {
     float mono = clamp(dot(col, uBwWeights), 0.0, 1.0);
-    col = vec3(mono);
+    float toned = sCurve(mono, uContrast);
+    col = mix(uMonoShadow, uMonoHighlight, toned);
   } else {
+    vec3 pre = col;
     col = clamp(uColorMatrix * col, 0.0, 1.0);
+    if (uIrShift > 0.01) {
+      float foliage = smoothstep(0.02, 0.24, pre.g - max(pre.r * 0.85, pre.b * 0.85));
+      col = mix(col, vec3(min(1.0, pre.g * 1.38 + 0.14), pre.r * 0.28, pre.b * 0.38 + 0.10), foliage * uIrShift);
+    }
     col = applySelectiveShifts(col, uBlueShift, uGreenShift, uWarmShift);
-  }
 
-  // 5. Analog S-curve contrast with lifted shadow toe & compressed highlight shoulder
-  col.r = sCurve(col.r, uContrast);
-  col.g = sCurve(col.g, uContrast);
-  col.b = sCurve(col.b, uContrast);
+    // 5. Analog S-curve contrast
+    col.r = sCurve(col.r, uContrast);
+    col.g = sCurve(col.g, uContrast);
+    col.b = sCurve(col.b, uContrast);
 
-  float luma = dot(col, vec3(0.299, 0.587, 0.114));
-  // Split-toning (shadow cast & highlight warmth)
-  float shadowMask = pow(1.0 - luma, 2.0);
-  float highlightMask = pow(luma, 2.0);
-  col += uShadowTint * shadowMask;
-  col += uHighlightTint * highlightMask;
+    // Split-toning (shadow cast & highlight warmth)
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    float shadowMask = pow(1.0 - luma, 1.75);
+    float highlightMask = pow(luma, 1.75);
+    col += uShadowTint * shadowMask;
+    col += uHighlightTint * highlightMask;
 
-  // Saturation scaling
-  if (uMonochrome < 0.5) {
+    // Saturation scaling
     float postLuma = dot(col, vec3(0.299, 0.587, 0.114));
     col = mix(vec3(postLuma), col, uSaturation);
   }
@@ -199,23 +202,23 @@ void main() {
   // Remap dynamic range to emulsion black/white points
   col = mix(vec3(uBlackPoint), vec3(uWhitePoint), clamp(col, 0.0, 1.0));
 
-  // 6. Optical lens vignette (classic rangefinder / compact / instant corner falloff)
+  // 6. Optical lens vignette
   if (uVignette > 0.005) {
     vec2 distVec = (vUv - 0.5) * vec2(1.0, uResolution.y / max(uResolution.x, 1.0) * 0.92);
     float dist = length(distVec);
-    float vig = 1.0 - smoothstep(0.32, 0.88, dist) * uVignette * 0.85;
-    col *= clamp(vig, 0.15, 1.0);
+    float vig = 1.0 - smoothstep(0.28, 0.86, dist) * uVignette * 0.88;
+    col *= clamp(vig, 0.10, 1.0);
   }
 
-  // 7. Silver-halide organic film grain (weighted stronger in midtones & shadows)
+  // 7. Silver-halide organic film grain
   if (uGrainAmount > 0.005) {
     float gSeed = fract(uTime * 19.37) * 231.0;
     float fine = hash12(gl_FragCoord.xy + gSeed) * 2.0 - 1.0;
     float clump = grainNoise(gl_FragCoord.xy, uGrainSize, gSeed * 0.7);
-    float n = mix(fine, clump, 0.58);
+    float n = mix(fine, clump, 0.6);
     float gLum = dot(col, vec3(0.299, 0.587, 0.114));
     float gWeight = 0.35 + 0.65 * (1.0 - abs(gLum - 0.38) * 1.45);
-    col += n * uGrainAmount * 0.14 * clamp(gWeight, 0.25, 1.0);
+    col += n * uGrainAmount * 0.15 * clamp(gWeight, 0.25, 1.0);
   }
 
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -319,8 +322,11 @@ export class FilmShaderEngine {
       'uBlueShift',
       'uGreenShift',
       'uWarmShift',
+      'uIrShift',
       'uMonochrome',
       'uBwWeights',
+      'uMonoShadow',
+      'uMonoHighlight',
       'uGrainAmount',
       'uGrainSize',
       'uHalation',
@@ -338,7 +344,8 @@ export class FilmShaderEngine {
     targetWidth: number,
     targetHeight: number,
     settings: FilmSettings,
-    mirror: boolean
+    mirror: boolean,
+    digitalCropScale = 1.0
   ) {
     if (
       sourceWidth <= 0 ||
@@ -359,7 +366,6 @@ export class FilmShaderEngine {
 
     const gl = this.gl;
     const stock: FilmStockConfig = getFilmStockById(settings.stockId);
-    const cropScale = Math.max(1.0, settings.focalLength / 24.0);
 
     gl.viewport(0, 0, targetWidth, targetHeight);
     gl.useProgram(this.program);
@@ -383,7 +389,7 @@ export class FilmShaderEngine {
     gl.uniform2f(u.uSourceSize, sourceWidth, sourceHeight);
     gl.uniform1f(u.uMirror, mirror ? 1.0 : 0.0);
     gl.uniform1f(u.uTime, (performance.now() - this.startTs) * 0.001);
-    gl.uniform1f(u.uCropScale, cropScale);
+    gl.uniform1f(u.uCropScale, Math.max(1.0, digitalCropScale));
 
     gl.uniform1f(u.uExposure, stock.exposure + settings.exposure);
     gl.uniform1f(u.uContrast, Math.max(0.4, stock.contrast * settings.contrast));
@@ -393,7 +399,6 @@ export class FilmShaderEngine {
     gl.uniform1f(u.uTemp, settings.temperature);
     gl.uniform3f(u.uGamma, stock.gamma[0], stock.gamma[1], stock.gamma[2]);
 
-    // Convert row-major 3x3 matrix to WebGL column-major Float32Array
     const m = stock.matrix;
     gl.uniformMatrix3fv(
       u.uColorMatrix,
@@ -415,9 +420,14 @@ export class FilmShaderEngine {
     gl.uniform1f(u.uBlueShift, stock.blueShift);
     gl.uniform1f(u.uGreenShift, stock.greenShift);
     gl.uniform1f(u.uWarmShift, stock.warmShift);
+    gl.uniform1f(u.uIrShift, stock.irShift ?? 0.0);
     gl.uniform1f(u.uMonochrome, stock.monochrome ? 1.0 : 0.0);
     const bw = stock.bwWeights ?? [0.299, 0.587, 0.114];
     gl.uniform3f(u.uBwWeights, bw[0], bw[1], bw[2]);
+    const ms = stock.monoShadow ?? [0, 0, 0];
+    const mh = stock.monoHighlight ?? [1, 1, 1];
+    gl.uniform3f(u.uMonoShadow, ms[0], ms[1], ms[2]);
+    gl.uniform3f(u.uMonoHighlight, mh[0], mh[1], mh[2]);
 
     gl.uniform1f(u.uGrainAmount, settings.grain);
     gl.uniform1f(u.uGrainSize, stock.grainSize);

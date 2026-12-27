@@ -1,5 +1,6 @@
-import {
+import React, {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -15,12 +16,28 @@ import {
   drawOriginalSnapshot,
 } from '../engine/posterCompositor';
 import {
+  CameraLensInfo,
   FilmSettings,
   FilterSettings,
   FrameSettings,
   MediaSourceMode,
   WorkspaceMode,
 } from '../types/camera';
+
+declare global {
+  interface Window {
+    AndroidCameraBridge?: {
+      hasCameraPermission: () => boolean;
+      requestCameraPermission: () => void;
+    };
+  }
+}
+
+export interface ZoomCapabilities {
+  min: number;
+  max: number;
+  step: number;
+}
 
 export interface PhotoCaptureResult {
   blob: Blob;
@@ -55,6 +72,8 @@ interface CameraCanvasProps {
   uploadedUrl: string | null;
   uploadedKind: 'image' | 'video' | null;
   facingMode: 'environment' | 'user';
+  selectedDeviceId?: string | null;
+  zoom?: number;
   cameraRetryKey?: number;
   isPaused?: boolean;
   workspaceMode?: WorkspaceMode;
@@ -64,7 +83,16 @@ interface CameraCanvasProps {
   coordinatesText: string;
   onCameraError: (message: string) => void;
   onCameraReady: () => void;
+  onLensesDetected?: (lenses: CameraLensInfo[]) => void;
+  onZoomCapabilities?: (caps: ZoomCapabilities) => void;
+  onActiveDeviceChange?: (deviceId: string | null) => void;
   onFpsUpdate?: (fps: number) => void;
+}
+
+interface FocusReticleState {
+  id: number;
+  x: number;
+  y: number;
 }
 
 function selectVideoMimeType(): {mimeType: string; extension: string} {
@@ -86,6 +114,144 @@ function selectVideoMimeType(): {mimeType: string; extension: string} {
   return {mimeType: 'video/webm', extension: 'webm'};
 }
 
+/**
+ * Inside the Android APK, pre-request Manifest.permission.CAMERA natively before
+ * invoking getUserMedia to prevent Capacitor BridgeWebChromeClient race crashes.
+ */
+async function ensureAndroidCameraPermission(): Promise<boolean> {
+  if (typeof window === 'undefined' || !window.AndroidCameraBridge) {
+    return true;
+  }
+  try {
+    if (window.AndroidCameraBridge.hasCameraPermission()) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+
+  return await new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (granted: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('android-camera-permission', onEvent);
+      window.clearTimeout(timer);
+      resolve(granted);
+    };
+
+    const onEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{granted?: boolean}>).detail;
+      finish(Boolean(detail?.granted));
+    };
+
+    const timer = window.setTimeout(() => {
+      try {
+        finish(Boolean(window.AndroidCameraBridge?.hasCameraPermission()));
+      } catch {
+        finish(false);
+      }
+    }, 30000);
+
+    window.addEventListener('android-camera-permission', onEvent);
+    try {
+      window.AndroidCameraBridge?.requestCameraPermission();
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+function parseLensMultiplier(label: string, index: number): number {
+  const lower = label.toLowerCase();
+  if (
+    lower.includes('ultra') ||
+    lower.includes('0.5') ||
+    lower.includes('0.6') ||
+    lower.includes('super wide') ||
+    lower.includes('ultrawide')
+  ) {
+    return 0.6;
+  }
+  const xMatch = lower.match(/(\d+(?:\.\d+)?)\s*x\b/);
+  if (xMatch) {
+    const val = parseFloat(xMatch[1]);
+    if (Number.isFinite(val) && val >= 0.4 && val <= 15) {
+      return val;
+    }
+  }
+  if (lower.includes('periscope')) return 5;
+  if (lower.includes('tele') || lower.includes('zoom')) return 3;
+  if (lower.includes('macro')) return 1.5;
+  if (index === 0 || lower.includes('main') || lower.includes('wide')) return 1;
+  return Number((1 + index * 0.5).toFixed(1));
+}
+
+function classifyDeviceFacing(label: string): 'environment' | 'user' {
+  const lower = label.toLowerCase();
+  if (
+    lower.includes('front') ||
+    lower.includes('user') ||
+    lower.includes('selfie') ||
+    lower.includes('facetime')
+  ) {
+    return 'user';
+  }
+  return 'environment';
+}
+
+function formatLensShortLabel(multiplier: number): string {
+  if (multiplier < 1) {
+    return multiplier.toFixed(1);
+  }
+  return multiplier % 1 === 0 ? `${multiplier}×` : `${multiplier.toFixed(1)}×`;
+}
+
+function buildLensList(
+  devices: MediaDeviceInfo[],
+  targetFacing: 'environment' | 'user'
+): CameraLensInfo[] {
+  const videoInputs = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+  if (videoInputs.length === 0) return [];
+
+  const matched = videoInputs.filter(
+    (d) => classifyDeviceFacing(d.label || '') === targetFacing
+  );
+  const pool = matched.length > 0 ? matched : videoInputs;
+
+  const rawList: CameraLensInfo[] = pool.map((dev, idx) => {
+    const label = dev.label || `鏡頭 ${idx + 1}`;
+    const mult = parseLensMultiplier(label, idx);
+    return {
+      deviceId: dev.deviceId,
+      label,
+      shortLabel: formatLensShortLabel(mult),
+      approxMultiplier: mult,
+      facing: targetFacing,
+    };
+  });
+
+  rawList.sort((a, b) => a.approxMultiplier - b.approxMultiplier);
+
+  // Deduplicate identical short labels if the device reports generic names
+  const seen = new Map<string, number>();
+  return rawList.map((lens, idx) => {
+    const count = seen.get(lens.shortLabel) ?? 0;
+    seen.set(lens.shortLabel, count + 1);
+    if (count > 0) {
+      return {
+        ...lens,
+        shortLabel: `L${idx + 1}`,
+      };
+    }
+    return lens;
+  });
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
 export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
   (
     {
@@ -94,6 +260,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       uploadedUrl,
       uploadedKind,
       facingMode,
+      selectedDeviceId = null,
+      zoom = 1,
       cameraRetryKey = 0,
       isPaused = false,
       workspaceMode = 'art',
@@ -103,10 +271,14 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       coordinatesText,
       onCameraError,
       onCameraReady,
+      onLensesDetected,
+      onZoomCapabilities,
+      onActiveDeviceChange,
       onFpsUpdate,
     },
     ref
   ) => {
+    const containerRef = useRef<HTMLDivElement | null>(null);
     const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const filmCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -132,6 +304,12 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const pausedRef = useRef(isPaused);
     const startCameraFnRef = useRef<(() => Promise<void>) | null>(null);
 
+    const zoomRef = useRef(zoom);
+    const hwZoomRangeRef = useRef<ZoomCapabilities | null>(null);
+    const digitalCropScaleRef = useRef(1.0);
+    const focusTimerRef = useRef<number | null>(null);
+    const focusResetRef = useRef<number | null>(null);
+
     const recorderRef = useRef<MediaRecorder | null>(null);
     const chunksRef = useRef<Blob[]>([]);
     const recordStartTimeRef = useRef<number>(0);
@@ -141,6 +319,29 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     });
 
     const [webglError, setWebglError] = useState<string | null>(null);
+    const [focusReticle, setFocusReticle] = useState<FocusReticleState | null>(
+      null
+    );
+
+    const onCameraErrorRef = useRef(onCameraError);
+    const onCameraReadyRef = useRef(onCameraReady);
+    const onLensesDetectedRef = useRef(onLensesDetected);
+    const onZoomCapabilitiesRef = useRef(onZoomCapabilities);
+    const onActiveDeviceChangeRef = useRef(onActiveDeviceChange);
+
+    useEffect(() => {
+      onCameraErrorRef.current = onCameraError;
+      onCameraReadyRef.current = onCameraReady;
+      onLensesDetectedRef.current = onLensesDetected;
+      onZoomCapabilitiesRef.current = onZoomCapabilities;
+      onActiveDeviceChangeRef.current = onActiveDeviceChange;
+    }, [
+      onCameraError,
+      onCameraReady,
+      onLensesDetected,
+      onZoomCapabilities,
+      onActiveDeviceChange,
+    ]);
 
     useEffect(() => {
       settingsRef.current = filterSettings;
@@ -173,6 +374,39 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     useEffect(() => {
       uploadKindRef.current = uploadedKind;
     }, [uploadedKind]);
+
+    const applyZoomToActiveTrack = useCallback(async (requestedZoom: number) => {
+      const safeReq = Math.max(0.5, requestedZoom);
+      const stream = streamRef.current;
+      const track = stream?.getVideoTracks()[0];
+      const hwRange = hwZoomRangeRef.current;
+
+      if (track && hwRange && track.readyState === 'live') {
+        const hwTarget = clamp(safeReq, hwRange.min, hwRange.max);
+        try {
+          await track.applyConstraints({
+            advanced: [{zoom: hwTarget} as MediaTrackConstraintSet],
+          });
+          digitalCropScaleRef.current = Math.max(
+            1.0,
+            safeReq / Math.max(hwTarget, 0.25)
+          );
+          return;
+        } catch {
+          // Fall back to digital shader crop if driver rejects zoom constraint
+        }
+      }
+      digitalCropScaleRef.current = Math.max(1.0, safeReq);
+    }, []);
+
+    useEffect(() => {
+      zoomRef.current = zoom;
+      if (modeRef.current === 'camera') {
+        void applyZoomToActiveTrack(zoom);
+      } else {
+        digitalCropScaleRef.current = Math.max(1.0, zoom);
+      }
+    }, [zoom, applyZoomToActiveTrack]);
 
     useEffect(() => {
       pausedRef.current = isPaused;
@@ -239,6 +473,12 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       }
 
       return () => {
+        if (focusTimerRef.current !== null) {
+          window.clearTimeout(focusTimerRef.current);
+        }
+        if (focusResetRef.current !== null) {
+          window.clearTimeout(focusResetRef.current);
+        }
         engineRef.current?.dispose();
         engineRef.current = null;
         filmEngineRef.current?.dispose();
@@ -256,6 +496,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       if (videoElRef.current) {
         videoElRef.current.srcObject = null;
       }
+      hwZoomRangeRef.current = null;
     };
 
     useEffect(() => {
@@ -273,6 +514,39 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         img.src = src;
       };
 
+      const acquireStream = async (): Promise<MediaStream> => {
+        const targetVideo: MediaTrackConstraints = selectedDeviceId
+          ? {
+              deviceId: {exact: selectedDeviceId},
+              width: {ideal: 1920},
+              height: {ideal: 1920},
+            }
+          : {
+              facingMode: {ideal: facingMode},
+              width: {ideal: 1920},
+              height: {ideal: 1920},
+            };
+        try {
+          return await navigator.mediaDevices.getUserMedia({
+            video: targetVideo,
+            audio: false,
+          });
+        } catch {
+          // Fallback to lower resolution / relaxed constraint
+          const fallbackVideo: MediaTrackConstraints = selectedDeviceId
+            ? {deviceId: {exact: selectedDeviceId}}
+            : {
+                facingMode: {ideal: facingMode},
+                width: {ideal: 1280},
+                height: {ideal: 1280},
+              };
+          return await navigator.mediaDevices.getUserMedia({
+            video: fallbackVideo,
+            audio: false,
+          });
+        }
+      };
+
       const startCamera = async () => {
         stopCameraStream();
         if (
@@ -280,30 +554,73 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           !navigator.mediaDevices ||
           !navigator.mediaDevices.getUserMedia
         ) {
-          onCameraError('unavailable');
+          onCameraErrorRef.current('unavailable');
           return;
         }
+
+        const nativeGranted = await ensureAndroidCameraPermission();
+        if (cancelled) return;
+        if (!nativeGranted) {
+          onCameraErrorRef.current('denied');
+          return;
+        }
+
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              facingMode: {ideal: facingMode},
-              width: {ideal: 1280},
-              height: {ideal: 1280},
-            },
-            audio: false,
-          });
+          const stream = await acquireStream();
           if (cancelled) {
             stream.getTracks().forEach((t) => t.stop());
             return;
           }
           streamRef.current = stream;
+          const track = stream.getVideoTracks()[0];
+
+          if (track) {
+            const trackSettings = track.getSettings?.() ?? {};
+            onActiveDeviceChangeRef.current?.(trackSettings.deviceId ?? null);
+
+            const caps = (
+              track.getCapabilities ? track.getCapabilities() : {}
+            ) as MediaTrackCapabilities & {
+              zoom?: {min?: number; max?: number; step?: number};
+            };
+            if (
+              caps.zoom &&
+              typeof caps.zoom.min === 'number' &&
+              typeof caps.zoom.max === 'number' &&
+              caps.zoom.max > caps.zoom.min
+            ) {
+              const range: ZoomCapabilities = {
+                min: caps.zoom.min,
+                max: caps.zoom.max,
+                step: typeof caps.zoom.step === 'number' ? caps.zoom.step : 0.1,
+              };
+              hwZoomRangeRef.current = range;
+              onZoomCapabilitiesRef.current?.(range);
+            } else {
+              hwZoomRangeRef.current = null;
+              onZoomCapabilitiesRef.current?.({min: 1, max: 5, step: 0.1});
+            }
+
+            void applyZoomToActiveTrack(zoomRef.current);
+          }
+
+          if (navigator.mediaDevices.enumerateDevices) {
+            navigator.mediaDevices
+              .enumerateDevices()
+              .then((devices) => {
+                if (cancelled) return;
+                onLensesDetectedRef.current?.(buildLensList(devices, facingMode));
+              })
+              .catch(() => {});
+          }
+
           const video = videoElRef.current;
           if (video) {
             video.srcObject = stream;
             video.muted = true;
             video.playsInline = true;
             await video.play();
-            onCameraReady();
+            onCameraReadyRef.current();
           }
         } catch (err) {
           if (cancelled) return;
@@ -311,7 +628,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             err instanceof DOMException && err.name === 'NotAllowedError'
               ? 'denied'
               : 'unavailable';
-          onCameraError(reason);
+          onCameraErrorRef.current(reason);
         }
       };
 
@@ -351,7 +668,83 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           stopCameraStream();
         }
       };
-    }, [sourceMode, sampleSrc, uploadedUrl, uploadedKind, facingMode, cameraRetryKey]);
+    }, [
+      sourceMode,
+      sampleSrc,
+      uploadedUrl,
+      uploadedKind,
+      facingMode,
+      selectedDeviceId,
+      cameraRetryKey,
+      applyZoomToActiveTrack,
+    ]);
+
+    const handleViewfinderTap = useCallback(
+      (e: React.PointerEvent<HTMLCanvasElement>) => {
+        if (modeRef.current !== 'camera' || pausedRef.current) return;
+        const canvas = displayCanvasRef.current;
+        const container = containerRef.current;
+        if (!canvas || !container) return;
+
+        const cRect = canvas.getBoundingClientRect();
+        const boxRect = container.getBoundingClientRect();
+        if (cRect.width <= 0 || cRect.height <= 0) return;
+
+        const normX = clamp((e.clientX - cRect.left) / cRect.width, 0, 1);
+        const normY = clamp((e.clientY - cRect.top) / cRect.height, 0, 1);
+        const localX = e.clientX - boxRect.left;
+        const localY = e.clientY - boxRect.top;
+
+        setFocusReticle({
+          id: Date.now(),
+          x: localX,
+          y: localY,
+        });
+        if (focusTimerRef.current !== null) {
+          window.clearTimeout(focusTimerRef.current);
+        }
+        focusTimerRef.current = window.setTimeout(() => {
+          setFocusReticle(null);
+        }, 950);
+
+        const track = streamRef.current?.getVideoTracks()[0];
+        if (!track || track.readyState !== 'live') return;
+
+        const sensorX = facingRef.current === 'user' ? 1 - normX : normX;
+        const constraint = {
+          focusMode: 'single-shot',
+          pointsOfInterest: [{x: sensorX, y: normY}],
+        } as unknown as MediaTrackConstraintSet;
+
+        void track
+          .applyConstraints({advanced: [constraint]})
+          .catch(() => {
+            // Fallback for devices that only accept continuous/single-shot without pointsOfInterest
+            void track
+              .applyConstraints({
+                advanced: [
+                  {focusMode: 'single-shot'} as unknown as MediaTrackConstraintSet,
+                ],
+              })
+              .catch(() => {});
+          });
+
+        if (focusResetRef.current !== null) {
+          window.clearTimeout(focusResetRef.current);
+        }
+        focusResetRef.current = window.setTimeout(() => {
+          if (track.readyState !== 'live') return;
+          void track
+            .applyConstraints({
+              advanced: [
+                {focusMode: 'continuous'} as unknown as MediaTrackConstraintSet,
+              ],
+            })
+            .catch(() => {});
+        }, 1400);
+      },
+      []
+    );
 
     const getActiveSource = () => {
       const mode = modeRef.current;
@@ -382,7 +775,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       return null;
     };
 
-    // Continuous real-time rendering loop dispatching between WebGL2 and DitherRenderer
+    // Continuous real-time rendering loop dispatching between WebGL2, FilmShader, DitherRenderer & PbnRenderer
     useEffect(() => {
       let rafId = 0;
       let frameCount = 0;
@@ -444,7 +837,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
                   innerW,
                   innerH,
                   filmCfg,
-                  active.mirror
+                  active.mirror,
+                  digitalCropScaleRef.current
                 );
                 renderedCanvas = filmCanvas;
               } else if (st.mode === 'dither' && ditherEngine) {
@@ -563,7 +957,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             innerW,
             innerH,
             filmCfg,
-            active.mirror
+            active.mirror,
+            digitalCropScaleRef.current
           );
           renderedCanvas = filmCanvas;
         } else if (st.mode === 'dither' && ditherEngine) {
@@ -805,7 +1200,10 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     }));
 
     return (
-      <div className="relative flex h-full w-full items-center justify-center overflow-hidden">
+      <div
+        ref={containerRef}
+        className="relative flex h-full w-full items-center justify-center overflow-hidden"
+      >
         <video
           ref={videoElRef}
           className="pointer-events-none absolute h-px w-px opacity-0"
@@ -824,10 +1222,27 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         ) : (
           <canvas
             ref={displayCanvasRef}
-            className="block max-h-full max-w-full object-contain shadow-2xl"
+            onPointerDown={handleViewfinderTap}
+            className="block max-h-full max-w-full touch-none object-contain shadow-2xl"
             style={{imageRendering: 'auto'}}
             aria-label="即時相機預覽畫面"
           />
+        )}
+
+        {/* Crisp tap-to-focus reticle */}
+        {focusReticle && (
+          <div
+            key={focusReticle.id}
+            style={{
+              left: `${focusReticle.x}px`,
+              top: `${focusReticle.y}px`,
+            }}
+            className="pointer-events-none absolute h-16 w-16 -translate-x-1/2 -translate-y-1/2"
+            aria-hidden="true"
+          >
+            <div className="h-full w-full rounded-sm border-[1.5px] border-white/95 shadow-[0_0_8px_rgba(0,0,0,0.65)] transition-transform duration-150" />
+            <div className="absolute top-1/2 left-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/90" />
+          </div>
         )}
       </div>
     );

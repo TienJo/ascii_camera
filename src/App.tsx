@@ -8,10 +8,15 @@ import {
   SwitchCamera,
 } from 'lucide-react';
 import {BottomDockPanel} from './components/BottomDockPanel';
-import {CameraCanvas, CameraCanvasHandle} from './components/CameraCanvas';
+import {
+  CameraCanvas,
+  CameraCanvasHandle,
+  ZoomCapabilities,
+} from './components/CameraCanvas';
 import {CaptureModal} from './components/CaptureModal';
 import {FilmParamsPanel} from './components/FilmParamsPanel';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
+import {ZoomDial} from './components/ZoomDial';
 import {FILM_STOCKS, getFilmStockById} from './data/filmStocks';
 import {
   BUILTIN_PRESETS,
@@ -27,6 +32,7 @@ import {
 import {usePresetsStorage} from './hooks/usePresetsStorage';
 import {
   AsciiPixelSettings,
+  CameraLensInfo,
   CapturedItem,
   DitherSettings,
   EngineMode,
@@ -66,6 +72,15 @@ export default function App() {
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
   const [uploadedKind, setUploadedKind] = useState<'image' | 'video' | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [zoom, setZoom] = useState<number>(1);
+  const [zoomCaps, setZoomCaps] = useState<ZoomCapabilities>({
+    min: 1,
+    max: 5,
+    step: 0.1,
+  });
+  const [lenses, setLenses] = useState<CameraLensInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
 
   const [filterSettings, setFilterSettings] = useState<FilterSettings>(() =>
     cloneFilterSettings(DEFAULT_FILTER_SETTINGS)
@@ -129,25 +144,44 @@ export default function App() {
     [filterSettings.mode]
   );
 
-  const handleSelectFilmStock = useCallback((stockId: string) => {
-    const stock = getFilmStockById(stockId);
-    setFilmSettings({
-      stockId: stock.id,
-      focalLength: stock.focalLength,
-      exposure: 0,
-      contrast: 1,
-      grain: stock.grainAmount,
-      vignette: stock.vignette,
-      halation: stock.halation,
-      temperature: 0,
-    });
-  }, []);
+  const syncZoomToFocalLength = useCallback(
+    (mm: number) => {
+      const target = mm / 24;
+      const clamped = Math.max(
+        zoomCaps.min,
+        Math.min(zoomCaps.max, Math.round(target * 20) / 20)
+      );
+      setZoom(clamped);
+    },
+    [zoomCaps.min, zoomCaps.max]
+  );
+
+  const handleSelectFilmStock = useCallback(
+    (stockId: string) => {
+      const stock = getFilmStockById(stockId);
+      setFilmSettings({
+        stockId: stock.id,
+        focalLength: stock.focalLength,
+        exposure: 0,
+        contrast: 1,
+        grain: stock.grainAmount,
+        vignette: stock.vignette,
+        halation: stock.halation,
+        temperature: 0,
+      });
+      syncZoomToFocalLength(stock.focalLength);
+    },
+    [syncZoomToFocalLength]
+  );
 
   const handleUpdateFilm = useCallback(
     <K extends keyof FilmSettings>(key: K, value: FilmSettings[K]) => {
       setFilmSettings((prev) => ({...prev, [key]: value}));
+      if (key === 'focalLength') {
+        syncZoomToFocalLength(value as number);
+      }
     },
-    []
+    [syncZoomToFocalLength]
   );
 
   const handleResetFilm = useCallback(() => {
@@ -162,30 +196,11 @@ export default function App() {
       halation: stock.halation,
       temperature: 0,
     });
-  }, [filmSettings.stockId]);
+    syncZoomToFocalLength(stock.focalLength);
+  }, [filmSettings.stockId, syncZoomToFocalLength]);
 
   useEffect(() => {
-    if (sourceMode === 'upload') {
-      setCoordinatesText('LOCAL IMPORT');
-    } else if (
-      sourceMode === 'camera' &&
-      typeof navigator !== 'undefined' &&
-      navigator.geolocation
-    ) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          const latStr = `${Math.abs(lat).toFixed(4)}°${lat >= 0 ? 'N' : 'S'}`;
-          const lngStr = `${Math.abs(lng).toFixed(4)}°${lng >= 0 ? 'E' : 'W'}`;
-          setCoordinatesText(`${latStr} ${lngStr}`);
-        },
-        () => {
-          setCoordinatesText('CAMERA FEED');
-        },
-        {timeout: 5000, maximumAge: 60000}
-      );
-    }
+    setCoordinatesText(sourceMode === 'upload' ? 'LOCAL IMPORT' : 'CAMERA FEED');
   }, [sourceMode]);
 
   useEffect(() => {
@@ -561,15 +576,44 @@ export default function App() {
     setCameraError(null);
   }, []);
 
+  const handleLensesDetected = useCallback((detected: CameraLensInfo[]) => {
+    setLenses(detected);
+  }, []);
+
+  const handleZoomCapabilities = useCallback((caps: ZoomCapabilities) => {
+    setZoomCaps(caps);
+    setZoom((prev) => Math.max(caps.min, Math.min(caps.max, prev)));
+  }, []);
+
+  const handleActiveDeviceChange = useCallback((deviceId: string | null) => {
+    setActiveDeviceId(deviceId);
+  }, []);
+
+  const handleSelectLens = useCallback((deviceId: string) => {
+    setSelectedDeviceId(deviceId);
+    setZoom(1);
+  }, []);
+
+  const handleChangeZoom = useCallback(
+    (nextZoom: number) => {
+      const clamped = Math.max(zoomCaps.min, Math.min(zoomCaps.max, nextZoom));
+      setZoom(clamped);
+    },
+    [zoomCaps.min, zoomCaps.max]
+  );
+
   const handleRetryCamera = useCallback(() => {
     setCameraError(null);
     setSourceMode('camera');
+    setSelectedDeviceId(null);
     setCameraRetryKey((k) => k + 1);
   }, []);
 
   const handleFlipCamera = useCallback(() => {
     if (isRecording) return;
     setCameraError(null);
+    setSelectedDeviceId(null);
+    setZoom(1);
     if (sourceMode !== 'camera') {
       setSourceMode('camera');
     } else {
@@ -768,6 +812,8 @@ export default function App() {
             uploadedUrl={uploadedUrl}
             uploadedKind={uploadedKind}
             facingMode={facingMode}
+            selectedDeviceId={selectedDeviceId}
+            zoom={zoom}
             cameraRetryKey={cameraRetryKey}
             isPaused={Boolean(selectedCapture)}
             workspaceMode={workspaceMode}
@@ -777,6 +823,9 @@ export default function App() {
             coordinatesText={coordinatesText}
             onCameraError={handleCameraError}
             onCameraReady={handleCameraReady}
+            onLensesDetected={handleLensesDetected}
+            onZoomCapabilities={handleZoomCapabilities}
+            onActiveDeviceChange={handleActiveDeviceChange}
             onFpsUpdate={setLiveFps}
           />
 
@@ -828,53 +877,86 @@ export default function App() {
           </div>
         </div>
 
+        {/* Floating Direct-Drag Zoom Dial (hides smoothly while parameter drawer is open) */}
+        {(sourceMode === 'camera' || workspaceMode === 'film') && (
+          <div
+            className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              paramsOpen
+                ? 'translate-y-3 opacity-0'
+                : 'translate-y-0 opacity-100'
+            }`}
+            aria-hidden={paramsOpen}
+          >
+            <ZoomDial
+              zoom={zoom}
+              minZoom={zoomCaps.min}
+              maxZoom={zoomCaps.max}
+              lenses={sourceMode === 'camera' ? lenses : []}
+              activeDeviceId={activeDeviceId}
+              hidden={paramsOpen}
+              onChangeZoom={handleChangeZoom}
+              onSelectLens={handleSelectLens}
+            />
+          </div>
+        )}
       </main>
 
-      {/* === SOLID BLACK BOTTOM DOCK (param icon, panel, mode bar, shutter row) === */}
-      <footer className="shrink-0 bg-[#0B0B0E] pb-[max(0.625rem,env(safe-area-inset-bottom))]">
-        {/* Expandable Parameter Panel (opens only when tapping the tiny icon) */}
-        {paramsOpen && workspaceMode === 'film' && (
-          <FilmParamsPanel
-            filmSettings={filmSettings}
-            onUpdate={handleUpdateFilm}
-            onReset={handleResetFilm}
-          />
-        )}
-
-        {paramsOpen && workspaceMode === 'art' && (
-          <BottomDockPanel
-            section="params"
-            activePresetId={activePresetId}
-            filterSettings={filterSettings}
-            frameSettings={frameSettings}
-            customPresets={customPresets}
-            isExportingSequence={isExportingSequence}
-            seqProgressText={seqProgressText}
-            onUpdateAsciiPixel={handleUpdateAsciiPixel}
-            onUpdateLayer={handleUpdateLayer}
-            onTogglePixel={handleTogglePixel}
-            onSetLayerPattern={handleSetLayerPattern}
-            onRandomizeLayerColor={handleRandomizeLayerColor}
-            onRandomizeAllColors={handleRandomizeAllColors}
-            onUpdateThreshold={handleUpdateThreshold}
-            onResetThreshold={handleResetThreshold}
-            onSwapThresholdColors={handleSwapThresholdColors}
-            onUpdateDither={handleUpdateDither}
-            onExportSequence={handleExportSequence}
-            onUpdateJitter={handleUpdateJitter}
-            onSwapJitterColors={handleSwapJitterColors}
-            onUpdateStrokes={handleUpdateStrokes}
-            onUpdateStrokeLayer={handleUpdateStrokeLayer}
-            onResetStrokeLayers={handleResetStrokeLayers}
-            onRandomizeStrokeColors={handleRandomizeStrokeColors}
-            onUpdatePbn={handleUpdatePbn}
-            onUpdatePbnLayerOverride={handleUpdatePbnLayerOverride}
-            onSelectPreset={handleSelectPreset}
-            onUpdateFrame={handleUpdateFrame}
-            onSavePreset={handleSavePreset}
-            onDeletePreset={deletePreset}
-          />
-        )}
+      {/* === SOLID BLACK BOTTOM DOCK (param icon, mode bar, shutter row; drawer slides smoothly over bottom of viewfinder without shifting camera) === */}
+      <footer className="relative z-20 shrink-0 bg-[#0B0B0E] pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+        {/* Smooth Slide-Up Parameter Drawer Overlay */}
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-full overflow-hidden"
+          aria-hidden={!paramsOpen}
+        >
+          <div
+            className={`transform bg-[#0B0B0E] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              paramsOpen
+                ? 'pointer-events-auto translate-y-0 opacity-100'
+                : 'pointer-events-none translate-y-full opacity-0'
+            }`}
+          >
+            {workspaceMode === 'film' ? (
+              <FilmParamsPanel
+                filmSettings={filmSettings}
+                onUpdate={handleUpdateFilm}
+                onReset={handleResetFilm}
+              />
+            ) : (
+              <BottomDockPanel
+                section="params"
+                activePresetId={activePresetId}
+                filterSettings={filterSettings}
+                frameSettings={frameSettings}
+                customPresets={customPresets}
+                isExportingSequence={isExportingSequence}
+                seqProgressText={seqProgressText}
+                onUpdateAsciiPixel={handleUpdateAsciiPixel}
+                onUpdateLayer={handleUpdateLayer}
+                onTogglePixel={handleTogglePixel}
+                onSetLayerPattern={handleSetLayerPattern}
+                onRandomizeLayerColor={handleRandomizeLayerColor}
+                onRandomizeAllColors={handleRandomizeAllColors}
+                onUpdateThreshold={handleUpdateThreshold}
+                onResetThreshold={handleResetThreshold}
+                onSwapThresholdColors={handleSwapThresholdColors}
+                onUpdateDither={handleUpdateDither}
+                onExportSequence={handleExportSequence}
+                onUpdateJitter={handleUpdateJitter}
+                onSwapJitterColors={handleSwapJitterColors}
+                onUpdateStrokes={handleUpdateStrokes}
+                onUpdateStrokeLayer={handleUpdateStrokeLayer}
+                onResetStrokeLayers={handleResetStrokeLayers}
+                onRandomizeStrokeColors={handleRandomizeStrokeColors}
+                onUpdatePbn={handleUpdatePbn}
+                onUpdatePbnLayerOverride={handleUpdatePbnLayerOverride}
+                onSelectPreset={handleSelectPreset}
+                onUpdateFrame={handleUpdateFrame}
+                onSavePreset={handleSavePreset}
+                onDeletePreset={deletePreset}
+              />
+            )}
+          </div>
+        </div>
 
         {/* Dual Workspace Switcher (藝術 | 底片) + Tiny borderless parameter icon */}
         <div className="mx-auto grid max-w-xl grid-cols-[1fr_auto_1fr] items-center px-4 pt-1.5 pb-0.5">

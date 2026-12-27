@@ -17,6 +17,14 @@ export type WorkspaceMode = 'art' | 'film';
 
 export type FilmFocalLength = 24 | 28 | 35 | 40 | 50 | 85;
 
+export interface CameraLensInfo {
+  deviceId: string;
+  label: string;
+  shortLabel: string;
+  approxMultiplier: number;
+  facing: 'environment' | 'user';
+}
+
 export interface FilmStockConfig {
   id: string;
   shortLabel: string;
@@ -39,8 +47,13 @@ export interface FilmStockConfig {
   blueShift: number;
   greenShift: number;
   warmShift: number;
+  /** False-color infrared shift (e.g. Kodak Aerochrome) */
+  irShift?: number;
   monochrome: boolean;
   bwWeights?: [number, number, number];
+  /** Optional monochrome duotone tint for shadows and highlights */
+  monoShadow?: [number, number, number];
+  monoHighlight?: [number, number, number];
   grainAmount: number;
   grainSize: number;
   halation: number;
