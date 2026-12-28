@@ -17,6 +17,24 @@ export type WorkspaceMode = 'art' | 'film';
 
 export type FilmFocalLength = 24 | 28 | 35 | 40 | 50 | 85;
 
+export type FilmBrand =
+  | 'fujifilm'
+  | 'kodak'
+  | 'ilford'
+  | 'cinestill'
+  | 'lomo'
+  | 'agfa'
+  | 'alt';
+
+export interface FilmBrandMeta {
+  id: FilmBrand;
+  label: string;
+  shortLabel: string;
+  cassetteLabel: string;
+  /** Muted authentic cassette accent stripe (low saturation, non-neon) */
+  stripeColor: string;
+}
+
 export interface CameraLensInfo {
   deviceId: string;
   label: string;
@@ -28,6 +46,7 @@ export interface CameraLensInfo {
 
 export interface FilmStockConfig {
   id: string;
+  brand: FilmBrand;
   shortLabel: string;
   name: string;
   cameraLabel: string;

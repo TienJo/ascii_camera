@@ -14,10 +14,12 @@ import {
   ZoomCapabilities,
 } from './components/CameraCanvas';
 import {CaptureModal} from './components/CaptureModal';
+import {VerticalFilmCanister} from './components/FilmCanister';
 import {FilmParamsPanel} from './components/FilmParamsPanel';
+import {FilmRollDrawer} from './components/FilmRollDrawer';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import {ZoomDial} from './components/ZoomDial';
-import {FILM_STOCKS, getFilmStockById} from './data/filmStocks';
+import {FILM_BRANDS, FILM_STOCKS, getFilmStockById} from './data/filmStocks';
 import {
   BUILTIN_PRESETS,
   cloneFilterSettings,
@@ -36,6 +38,7 @@ import {
   CapturedItem,
   DitherSettings,
   EngineMode,
+  FilmBrand,
   FilmSettings,
   FilterPreset,
   FilterSettings,
@@ -110,8 +113,17 @@ export default function App() {
     };
   });
 
-  // Expandable parameter panel (toggled by the tiny borderless icon above modes)
+  // Collapsible bottom instrument dock (when collapsed, ONLY the shutter row remains)
+  const [dockExpanded, setDockExpanded] = useState(true);
   const [paramsOpen, setParamsOpen] = useState(false);
+  const [filmDrawerOpen, setFilmDrawerOpen] = useState(false);
+  const [activeFilmBrand, setActiveFilmBrand] = useState<FilmBrand>(
+    () => FILM_STOCKS[0].brand
+  );
+  const dockDragStartYRef = useRef<number | null>(null);
+  const dockSwipedRef = useRef(false);
+  const anyDrawerOpen =
+    dockExpanded || paramsOpen || (workspaceMode === 'film' && filmDrawerOpen);
 
   const [isRecording, setIsRecording] = useState(false);
   const [isHolding, setIsHolding] = useState(false);
@@ -159,9 +171,26 @@ export default function App() {
     [zoomCaps.min, zoomCaps.max]
   );
 
+  const filmBrandCounts = useMemo(() => {
+    const counts: Record<FilmBrand, number> = {
+      fujifilm: 0,
+      kodak: 0,
+      ilford: 0,
+      cinestill: 0,
+      lomo: 0,
+      agfa: 0,
+      alt: 0,
+    };
+    for (const stock of FILM_STOCKS) {
+      counts[stock.brand] += 1;
+    }
+    return counts;
+  }, []);
+
   const handleSelectFilmStock = useCallback(
     (stockId: string) => {
       const stock = getFilmStockById(stockId);
+      setActiveFilmBrand(stock.brand);
       setFilmSettings({
         stockId: stock.id,
         focalLength: stock.focalLength,
@@ -176,6 +205,84 @@ export default function App() {
     },
     [syncZoomToFocalLength]
   );
+
+  const handleSelectFilmBrand = useCallback(
+    (brand: FilmBrand) => {
+      setParamsOpen(false);
+      if (filmDrawerOpen && activeFilmBrand === brand) {
+        setFilmDrawerOpen(false);
+        return;
+      }
+      setActiveFilmBrand(brand);
+      setFilmDrawerOpen(true);
+    },
+    [filmDrawerOpen, activeFilmBrand]
+  );
+
+  const handleToggleParamsDrawer = useCallback(() => {
+    setParamsOpen((prev) => {
+      const next = !prev;
+      if (next) setFilmDrawerOpen(false);
+      return next;
+    });
+  }, []);
+
+  const handleSwitchWorkspace = useCallback((mode: WorkspaceMode) => {
+    setWorkspaceMode(mode);
+    if (mode !== 'film') {
+      setFilmDrawerOpen(false);
+    }
+  }, []);
+
+  const handleDismissDrawers = useCallback(() => {
+    setParamsOpen(false);
+    setFilmDrawerOpen(false);
+    setDockExpanded(false);
+  }, []);
+
+  const handleToggleDock = useCallback(() => {
+    setDockExpanded((prev) => {
+      const next = !prev;
+      if (!next) {
+        setParamsOpen(false);
+        setFilmDrawerOpen(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleDockHandlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      dockDragStartYRef.current = e.clientY;
+      dockSwipedRef.current = false;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    },
+    []
+  );
+
+  const handleDockHandlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (dockDragStartYRef.current === null || dockSwipedRef.current) return;
+      const dy = e.clientY - dockDragStartYRef.current;
+      if (dy < -18) {
+        dockSwipedRef.current = true;
+        setDockExpanded(true);
+      } else if (dy > 18) {
+        dockSwipedRef.current = true;
+        handleDismissDrawers();
+      }
+    },
+    [handleDismissDrawers]
+  );
+
+  const handleDockHandlePointerUp = useCallback(() => {
+    const swiped = dockSwipedRef.current;
+    dockDragStartYRef.current = null;
+    dockSwipedRef.current = false;
+    if (!swiped) {
+      handleToggleDock();
+    }
+  }, [handleToggleDock]);
 
   const handleUpdateFilm = useCallback(
     <K extends keyof FilmSettings>(key: K, value: FilmSettings[K]) => {
@@ -654,21 +761,29 @@ export default function App() {
 
   const effectiveMinZoom = useMemo(() => {
     const hwMin = zoomCaps.hasHwZoom ? zoomCaps.min : 1;
+    const stopMin =
+      zoomCaps.opticalStops && zoomCaps.opticalStops.length > 0
+        ? Math.min(...zoomCaps.opticalStops)
+        : 1;
     const lensMin =
       autoSwitchableLenses.length > 0
         ? Math.min(...autoSwitchableLenses.map((l) => l.approxMultiplier))
         : 1;
-    return Math.max(0.5, Math.min(hwMin, lensMin));
-  }, [zoomCaps.hasHwZoom, zoomCaps.min, autoSwitchableLenses]);
+    return Math.max(0.5, Math.min(hwMin, stopMin, lensMin));
+  }, [zoomCaps.hasHwZoom, zoomCaps.min, zoomCaps.opticalStops, autoSwitchableLenses]);
 
   const effectiveMaxZoom = useMemo(() => {
     const hwMax = zoomCaps.hasHwZoom ? zoomCaps.max : 5;
+    const stopMax =
+      zoomCaps.opticalStops && zoomCaps.opticalStops.length > 0
+        ? Math.max(...zoomCaps.opticalStops) * 2.5
+        : 5;
     const lensMax =
       autoSwitchableLenses.length > 0
         ? Math.max(...autoSwitchableLenses.map((l) => l.approxMultiplier)) * 2.5
         : 5;
-    return Math.max(5, hwMax, lensMax);
-  }, [zoomCaps.hasHwZoom, zoomCaps.max, autoSwitchableLenses]);
+    return Math.max(5, hwMax, stopMax, lensMax);
+  }, [zoomCaps.hasHwZoom, zoomCaps.max, zoomCaps.opticalStops, autoSwitchableLenses]);
 
   // Auto-switch physical rear lenses (ultra-wide / main / telephoto) when zooming
   // across optical lens thresholds so the preview stays sharp instead of pure digital crop.
@@ -701,18 +816,41 @@ export default function App() {
         return;
       }
 
-      // Pick the highest optical lens whose multiplier <= zoom * 1.08 (or widest available)
-      let best = autoSwitchableLenses[0];
-      for (const lens of autoSwitchableLenses) {
-        if (lens.approxMultiplier <= zoom * 1.08) {
-          best = lens;
+      const sorted = [...autoSwitchableLenses].sort(
+        (a, b) => a.approxMultiplier - b.approxMultiplier
+      );
+      const wideLenses = sorted.filter((l) => l.approxMultiplier < 0.92);
+      const mainLens =
+        sorted.find(
+          (l) => l.approxMultiplier >= 0.92 && l.approxMultiplier <= 1.25
+        ) ?? sorted[0];
+      const teleLenses = sorted.filter((l) => l.approxMultiplier > 1.25);
+
+      let best = mainLens;
+
+      // Switch to ultra-wide when zooming below its upper crossover (e.g. 0.5× → <0.73×, 0.6× → <0.87×)
+      if (wideLenses.length > 0) {
+        const widestMatch = wideLenses
+          .filter((l) => zoom < Math.min(0.92, l.approxMultiplier * 1.45))
+          .pop();
+        if (widestMatch) {
+          best = widestMatch;
+        }
+      }
+
+      // Switch to telephoto when reaching ~90% of its native magnification (e.g. 2× → ≥1.8×, 3× → ≥2.7×)
+      if (teleLenses.length > 0) {
+        for (const lens of teleLenses) {
+          if (zoom >= lens.approxMultiplier * 0.9) {
+            best = lens;
+          }
         }
       }
 
       if (best && best.deviceId !== activeDeviceId) {
         setSelectedDeviceId(best.deviceId);
       }
-    }, 240);
+    }, 220);
 
     return () => {
       if (autoLensTimerRef.current !== null) {
@@ -946,6 +1084,11 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || selectedCapture) {
         return;
       }
+      if (e.code === 'Escape' && anyDrawerOpen) {
+        e.preventDefault();
+        handleDismissDrawers();
+        return;
+      }
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
         if (isRecording) {
@@ -957,7 +1100,14 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleCapturePhoto, handleStopAndSaveVideo, isRecording, selectedCapture]);
+  }, [
+    anyDrawerOpen,
+    handleCapturePhoto,
+    handleDismissDrawers,
+    handleStopAndSaveVideo,
+    isRecording,
+    selectedCapture,
+  ]);
 
   const latestCapture = captures[0] ?? null;
 
@@ -1044,15 +1194,15 @@ export default function App() {
             </div>
           )}
 
-          {/* Floating Direct-Drag Zoom Dial (shows only 1× at idle, hides while drawer is open) */}
+          {/* Floating Direct-Drag Zoom Dial (shows only 1× at idle, hides while any drawer is open) */}
           {(sourceMode === 'camera' || workspaceMode === 'film') && (
             <div
               className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                paramsOpen
+                anyDrawerOpen
                   ? 'translate-y-3 opacity-0'
                   : 'translate-y-0 opacity-100'
               }`}
-              aria-hidden={paramsOpen}
+              aria-hidden={anyDrawerOpen}
             >
               <ZoomDial
                 zoom={zoom}
@@ -1060,81 +1210,118 @@ export default function App() {
                 maxZoom={effectiveMaxZoom}
                 lenses={sourceMode === 'camera' ? lenses : []}
                 activeDeviceId={activeDeviceId}
-                hidden={paramsOpen}
+                hidden={anyDrawerOpen}
                 onChangeZoom={handleChangeZoom}
                 onSelectLens={handleSelectLens}
               />
             </div>
           )}
+          {/* Transparent tap-to-dismiss catcher while any drawer is open (zero blur/dim, suppresses tap-to-focus) */}
+          {anyDrawerOpen && (
+            <button
+              type="button"
+              aria-label="收合面板返回取景畫面"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                handleDismissDrawers();
+              }}
+              className="absolute inset-0 z-[15] cursor-default bg-transparent"
+            />
+          )}
         </div>
       </main>
 
-      {/* === MATTE GRAPHITE INSTRUMENT DOCK === */}
+      {/* === MATTE GRAPHITE SHUTTER BAR (ONLY LAYER LEFT WHEN COLLAPSED) === */}
       <footer className="relative z-20 shrink-0 border-t border-white/[0.07] bg-[#101013] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        {/* Smooth Slide-Up Parameter Drawer Overlay */}
+        {/* Slide-Up Dock Overlay (modes / film canisters / params / film roll drawer) */}
         <div
-          className="pointer-events-none absolute inset-x-0 bottom-full overflow-hidden"
-          aria-hidden={!paramsOpen}
+          className={`pointer-events-none absolute inset-x-0 bottom-full transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+            dockExpanded
+              ? 'translate-y-0 opacity-100'
+              : 'translate-y-8 opacity-0'
+          }`}
+          aria-hidden={!dockExpanded}
         >
           <div
-            className={`transform bg-[#141418] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              paramsOpen
-                ? 'pointer-events-auto translate-y-0 opacity-100'
-                : 'pointer-events-none translate-y-full opacity-0'
+            className={`relative border-t border-white/[0.07] bg-[#101013] ${
+              dockExpanded ? 'pointer-events-auto' : 'pointer-events-none'
             }`}
           >
-            {workspaceMode === 'film' ? (
-              <FilmParamsPanel
-                filmSettings={filmSettings}
-                onUpdate={handleUpdateFilm}
-                onReset={handleResetFilm}
-              />
-            ) : (
-              <BottomDockPanel
-                section="params"
-                activePresetId={activePresetId}
-                filterSettings={filterSettings}
-                frameSettings={frameSettings}
-                customPresets={customPresets}
-                isExportingSequence={isExportingSequence}
-                seqProgressText={seqProgressText}
-                onUpdateAsciiPixel={handleUpdateAsciiPixel}
-                onUpdateLayer={handleUpdateLayer}
-                onTogglePixel={handleTogglePixel}
-                onSetLayerPattern={handleSetLayerPattern}
-                onRandomizeLayerColor={handleRandomizeLayerColor}
-                onRandomizeAllColors={handleRandomizeAllColors}
-                onUpdateThreshold={handleUpdateThreshold}
-                onResetThreshold={handleResetThreshold}
-                onSwapThresholdColors={handleSwapThresholdColors}
-                onUpdateDither={handleUpdateDither}
-                onExportSequence={handleExportSequence}
-                onUpdateJitter={handleUpdateJitter}
-                onSwapJitterColors={handleSwapJitterColors}
-                onRandomizeJitterColors={handleRandomizeJitterColors}
-                onUpdateStrokes={handleUpdateStrokes}
-                onUpdateStrokeLayer={handleUpdateStrokeLayer}
-                onResetStrokeLayers={handleResetStrokeLayers}
-                onRandomizeStrokeColors={handleRandomizeStrokeColors}
-                onUpdatePbn={handleUpdatePbn}
-                onUpdatePbnLayerOverride={handleUpdatePbnLayerOverride}
-                onRandomizePbnColors={handleRandomizePbnColors}
-                onResetPbnColors={handleResetPbnColors}
-                onSelectPreset={handleSelectPreset}
-                onUpdateFrame={handleUpdateFrame}
-                onSavePreset={handleSavePreset}
-                onDeletePreset={deletePreset}
+            {/* Smooth Slide-Up Parameter Drawer Overlay above the Dock */}
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-full overflow-hidden"
+              aria-hidden={!paramsOpen || !dockExpanded}
+            >
+              <div
+                className={`transform bg-[#141418] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  paramsOpen && dockExpanded
+                    ? 'pointer-events-auto translate-y-0 opacity-100'
+                    : 'pointer-events-none translate-y-full opacity-0'
+                }`}
+              >
+                {workspaceMode === 'film' ? (
+                  <FilmParamsPanel
+                    filmSettings={filmSettings}
+                    onUpdate={handleUpdateFilm}
+                    onReset={handleResetFilm}
+                  />
+                ) : (
+                  <BottomDockPanel
+                    section="params"
+                    activePresetId={activePresetId}
+                    filterSettings={filterSettings}
+                    frameSettings={frameSettings}
+                    customPresets={customPresets}
+                    isExportingSequence={isExportingSequence}
+                    seqProgressText={seqProgressText}
+                    onUpdateAsciiPixel={handleUpdateAsciiPixel}
+                    onUpdateLayer={handleUpdateLayer}
+                    onTogglePixel={handleTogglePixel}
+                    onSetLayerPattern={handleSetLayerPattern}
+                    onRandomizeLayerColor={handleRandomizeLayerColor}
+                    onRandomizeAllColors={handleRandomizeAllColors}
+                    onUpdateThreshold={handleUpdateThreshold}
+                    onResetThreshold={handleResetThreshold}
+                    onSwapThresholdColors={handleSwapThresholdColors}
+                    onUpdateDither={handleUpdateDither}
+                    onExportSequence={handleExportSequence}
+                    onUpdateJitter={handleUpdateJitter}
+                    onSwapJitterColors={handleSwapJitterColors}
+                    onRandomizeJitterColors={handleRandomizeJitterColors}
+                    onUpdateStrokes={handleUpdateStrokes}
+                    onUpdateStrokeLayer={handleUpdateStrokeLayer}
+                    onResetStrokeLayers={handleResetStrokeLayers}
+                    onRandomizeStrokeColors={handleRandomizeStrokeColors}
+                    onUpdatePbn={handleUpdatePbn}
+                    onUpdatePbnLayerOverride={handleUpdatePbnLayerOverride}
+                    onRandomizePbnColors={handleRandomizePbnColors}
+                    onResetPbnColors={handleResetPbnColors}
+                    onSelectPreset={handleSelectPreset}
+                    onUpdateFrame={handleUpdateFrame}
+                    onSavePreset={handleSavePreset}
+                    onDeletePreset={deletePreset}
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Tactile 35mm Film Roll Pull-Out Drawer above the Canister Shelf */}
+            {workspaceMode === 'film' && (
+              <FilmRollDrawer
+                open={filmDrawerOpen && dockExpanded}
+                brand={activeFilmBrand}
+                activeStockId={filmSettings.stockId}
+                onSelectStock={handleSelectFilmStock}
+                onClose={() => setFilmDrawerOpen(false)}
               />
             )}
-          </div>
-        </div>
 
-        {/* Unified Workspace Switch (藝術 / 底片) + Drawer Handle + Symmetrical Focal Readout */}
-        <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pt-1.5 pb-0.5">
+            {/* Unified Workspace Switch (藝術 / 底片) + Drawer Handle + Symmetrical Focal Readout */}
+            <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pt-1.5 pb-0.5">
           <div className="flex items-center gap-3.5 justify-self-start">
             <button
               type="button"
-              onClick={() => setWorkspaceMode('art')}
+              onClick={() => handleSwitchWorkspace('art')}
               className={`relative py-1 text-[11px] font-medium tracking-[0.08em] transition-colors cursor-pointer ${
                 workspaceMode === 'art'
                   ? 'text-[#EDEDEA]'
@@ -1148,7 +1335,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setWorkspaceMode('film')}
+              onClick={() => handleSwitchWorkspace('film')}
               className={`relative py-1 text-[11px] font-medium tracking-[0.08em] transition-colors cursor-pointer ${
                 workspaceMode === 'film'
                   ? 'text-[#EDEDEA]'
@@ -1164,7 +1351,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setParamsOpen((prev) => !prev)}
+            onClick={handleToggleParamsDrawer}
             aria-label={workspaceMode === 'film' ? '底片參數' : `${activeModeLabel}參數`}
             aria-expanded={paramsOpen}
             className="flex h-8 w-12 items-center justify-center justify-self-center text-[#DCDCD8]/85 transition-colors hover:text-[#EDEDEA] active:scale-95 cursor-pointer"
@@ -1176,9 +1363,25 @@ export default function App() {
             )}
           </button>
 
-          <div className="justify-self-end font-mono-tabular text-[10px] tracking-wide text-[#767680]">
-            {workspaceMode === 'film' ? `${filmSettings.focalLength}mm` : activeModeLabel}
-          </div>
+          {workspaceMode === 'film' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setParamsOpen(false);
+                setActiveFilmBrand(activeFilmStock.brand);
+                setFilmDrawerOpen((prev) => !prev);
+              }}
+              aria-label="展開底片膠捲"
+              aria-expanded={filmDrawerOpen}
+              className="justify-self-end whitespace-nowrap font-mono-tabular text-[10px] tracking-wide text-[#9A9AA4] transition-colors hover:text-[#EDEDEA] cursor-pointer"
+            >
+              {activeFilmStock.shortLabel} · {filmSettings.focalLength}mm
+            </button>
+          ) : (
+            <div className="justify-self-end font-mono-tabular text-[10px] tracking-wide text-[#767680]">
+              {activeModeLabel}
+            </div>
+          )}
         </div>
 
         {/* Scrollable Mode / Film Stock Rail */}
@@ -1216,51 +1419,67 @@ export default function App() {
         ) : (
           <div
             role="tablist"
-            aria-label="經典底片相機"
-            className="no-scrollbar overflow-x-auto border-b border-white/[0.05] px-3 pb-1.5"
+            aria-label="底片膠捲廠牌"
+            className="no-scrollbar overflow-x-auto overscroll-x-contain border-b border-white/[0.05] px-3 pt-2 pb-1.5"
           >
-            <div className="mx-auto flex w-max min-w-full items-center justify-center gap-1">
-              {FILM_STOCKS.map((stock) => {
-                const active = filmSettings.stockId === stock.id;
+            <div className="mx-auto flex w-max min-w-full items-end justify-center gap-2.5">
+              {FILM_BRANDS.map((brand) => {
+                const isOpenBrand = filmDrawerOpen && activeFilmBrand === brand.id;
+                const isLoadedBrand = activeFilmStock.brand === brand.id;
+                const highlighted = isOpenBrand || (!filmDrawerOpen && isLoadedBrand);
                 return (
                   <button
-                    key={stock.id}
+                    key={brand.id}
                     type="button"
                     role="tab"
-                    aria-selected={active}
-                    onClick={() => handleSelectFilmStock(stock.id)}
-                    className={`relative flex min-h-[40px] min-w-[54px] shrink-0 flex-col items-center justify-center px-2.5 transition-colors whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'text-[#EDEDEA]'
-                        : 'text-[#7E7E88] hover:text-[#C8C8CE]'
+                    aria-selected={highlighted}
+                    aria-expanded={isOpenBrand}
+                    aria-label={`${brand.label} 膠捲（${filmBrandCounts[brand.id]} 卷）`}
+                    onClick={() => handleSelectFilmBrand(brand.id)}
+                    className={`group flex min-h-[62px] shrink-0 items-end justify-center pb-0.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#EDEDEA] rounded-[4px] cursor-pointer ${
+                      isOpenBrand
+                        ? '-translate-y-[4px]'
+                        : highlighted
+                          ? '-translate-y-[2px]'
+                          : 'translate-y-0'
                     }`}
                   >
-                    <span
-                      className={`text-[11px] tracking-[0.02em] leading-tight ${
-                        active ? 'font-medium' : 'font-normal'
-                      }`}
-                    >
-                      {stock.shortLabel}
-                    </span>
-                    <span
-                      className={`font-mono-tabular text-[9px] leading-tight ${
-                        active ? 'text-[#A2A2AC]' : 'text-[#54545E]'
-                      }`}
-                    >
-                      {stock.focalLength}mm
-                    </span>
-                    {active && (
-                      <span className="absolute bottom-0.5 left-1/2 h-[1.5px] w-3.5 -translate-x-1/2 rounded-full bg-[#EDEDEA]" />
-                    )}
+                    <VerticalFilmCanister
+                      brand={brand.id}
+                      size="shelf"
+                      count={filmBrandCounts[brand.id]}
+                      active={highlighted}
+                      open={isOpenBrand}
+                    />
                   </button>
                 );
               })}
             </div>
           </div>
         )}
+          </div>
+        </div>
 
-        {/* Primary Sculpted Shutter Row */}
-        <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pt-3 pb-1">
+        {/* Minimal grab / toggle handle above shutter row (tap or swipe up/down) */}
+        <button
+          type="button"
+          onPointerDown={handleDockHandlePointerDown}
+          onPointerMove={handleDockHandlePointerMove}
+          onPointerUp={handleDockHandlePointerUp}
+          onPointerCancel={handleDockHandlePointerUp}
+          aria-label={dockExpanded ? '收合工具列' : '展開濾鏡與底片抽屜'}
+          aria-expanded={dockExpanded}
+          className="relative z-10 flex h-5 w-full touch-none items-center justify-center bg-[#101013] cursor-pointer"
+        >
+          <span
+            className={`h-[3px] w-9 rounded-full transition-colors duration-150 ${
+              dockExpanded ? 'bg-white/30' : 'bg-white/20 hover:bg-white/40'
+            }`}
+          />
+        </button>
+
+        {/* Primary Sculpted Shutter Row (ONLY persistent bottom bar when collapsed) */}
+        <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pt-1 pb-1">
           {/* Left: Preview thumbnail + subtle recessed import (+) button */}
           <div className="flex items-center gap-2.5 justify-self-start">
             {latestCapture && (

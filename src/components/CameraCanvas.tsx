@@ -29,8 +29,20 @@ declare global {
     AndroidCameraBridge?: {
       hasCameraPermission: () => boolean;
       requestCameraPermission: () => void;
+      getCameraLensesJson?: () => string;
     };
   }
+}
+
+interface NativeCameraLens {
+  cameraId: string;
+  facing: 'environment' | 'user';
+  eqMm: number;
+  multiplier: number;
+  minZoom: number;
+  maxZoom: number;
+  isTopLevel: boolean;
+  physicalIds?: string[];
 }
 
 export interface ZoomCapabilities {
@@ -38,6 +50,7 @@ export interface ZoomCapabilities {
   max: number;
   step: number;
   hasHwZoom: boolean;
+  opticalStops?: number[];
 }
 
 export interface PhotoCaptureResult {
@@ -171,6 +184,99 @@ async function ensureAndroidCameraPermission(): Promise<boolean> {
   });
 }
 
+function getNativeCameraLenses(): NativeCameraLens[] {
+  if (typeof window === 'undefined' || !window.AndroidCameraBridge?.getCameraLensesJson) {
+    return [];
+  }
+  try {
+    const raw = window.AndroidCameraBridge.getCameraLensesJson();
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item.cameraId === 'string')
+      .map((item) => ({
+        cameraId: String(item.cameraId),
+        facing: item.facing === 'user' ? 'user' : 'environment',
+        eqMm: Number.isFinite(Number(item.eqMm)) ? Number(item.eqMm) : 0,
+        multiplier:
+          Number.isFinite(Number(item.multiplier)) && Number(item.multiplier) > 0
+            ? Number(item.multiplier)
+            : 1,
+        minZoom:
+          Number.isFinite(Number(item.minZoom)) && Number(item.minZoom) > 0
+            ? Number(item.minZoom)
+            : 1,
+        maxZoom:
+          Number.isFinite(Number(item.maxZoom)) && Number(item.maxZoom) >= 1
+            ? Number(item.maxZoom)
+            : 1,
+        isTopLevel: Boolean(item.isTopLevel),
+        physicalIds: Array.isArray(item.physicalIds)
+          ? item.physicalIds.map((p: unknown) => String(p))
+          : [],
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function extractCamera2Id(label: string): string | null {
+  const m = label.match(/\bcamera2?\s+(\d+)\b/i);
+  return m ? m[1] : null;
+}
+
+function matchNativeLens(
+  deviceId: string | undefined,
+  label: string,
+  nativeLenses: NativeCameraLens[],
+  targetFacing: 'environment' | 'user'
+): NativeCameraLens | null {
+  if (nativeLenses.length === 0) return null;
+  const cam2Id = extractCamera2Id(label);
+  if (cam2Id) {
+    const byLabel = nativeLenses.find((n) => n.cameraId === cam2Id);
+    if (byLabel) return byLabel;
+  }
+  if (deviceId) {
+    const byId = nativeLenses.find((n) => n.cameraId === deviceId);
+    if (byId) return byId;
+  }
+  const facingMatches = nativeLenses.filter(
+    (n) => n.facing === targetFacing && n.isTopLevel
+  );
+  if (facingMatches.length === 1 && !cam2Id) {
+    return facingMatches[0];
+  }
+  return null;
+}
+
+function collectOpticalStops(
+  nativeLenses: NativeCameraLens[],
+  lenses: CameraLensInfo[],
+  targetFacing: 'environment' | 'user'
+): number[] {
+  const values: number[] = [];
+  for (const n of nativeLenses) {
+    if (n.facing === targetFacing && n.eqMm > 5 && n.multiplier >= 0.4 && n.multiplier <= 15) {
+      values.push(n.multiplier);
+    }
+  }
+  for (const l of lenses) {
+    if (l.autoSwitchable && l.approxMultiplier >= 0.4 && l.approxMultiplier <= 15) {
+      values.push(l.approxMultiplier);
+    }
+  }
+  const sorted = values.sort((a, b) => a - b);
+  const unique: number[] = [];
+  for (const v of sorted) {
+    if (unique.length === 0 || Math.abs(v - unique[unique.length - 1]) >= 0.12) {
+      unique.push(v);
+    }
+  }
+  return unique;
+}
+
 function parseLensMeta(
   label: string,
   index: number
@@ -232,37 +338,70 @@ function formatLensShortLabel(multiplier: number): string {
 
 function buildLensList(
   devices: MediaDeviceInfo[],
-  targetFacing: 'environment' | 'user'
+  targetFacing: 'environment' | 'user',
+  nativeLenses: NativeCameraLens[],
+  failedDeviceIds: Set<string>
 ): CameraLensInfo[] {
   const videoInputs = devices.filter(
     (d) => d.kind === 'videoinput' && d.deviceId
   );
   if (videoInputs.length === 0) return [];
 
-  const matched = videoInputs.filter(
-    (d) => classifyDeviceFacing(d.label || '') === targetFacing
-  );
+  const matched = videoInputs.filter((d) => {
+    const native = matchNativeLens(d.deviceId, d.label || '', nativeLenses, targetFacing);
+    if (native) return native.facing === targetFacing;
+    return classifyDeviceFacing(d.label || '') === targetFacing;
+  });
   const pool = matched.length > 0 ? matched : videoInputs;
 
-  const rawList: CameraLensInfo[] = pool.map((dev, idx) => {
+  const rawList: Array<CameraLensInfo & {nativePriority: number}> = pool.map((dev, idx) => {
     const label = dev.label || `鏡頭 ${idx + 1}`;
-    const meta = parseLensMeta(label, idx);
+    const lower = label.toLowerCase();
+    const isDepthOrMacro =
+      lower.includes('macro') || lower.includes('depth') || lower.includes('tof');
+    const isFailed = failedDeviceIds.has(dev.deviceId);
+    const native = matchNativeLens(dev.deviceId, label, nativeLenses, targetFacing);
+
+    let multiplier: number;
+    let autoSwitchable: boolean;
+    let nativePriority = 0;
+
+    if (native && native.eqMm > 5 && !isDepthOrMacro) {
+      multiplier = native.multiplier;
+      autoSwitchable = !isFailed && multiplier >= 0.4 && multiplier <= 15;
+      nativePriority =
+        ((native.physicalIds?.length ?? 0) > 0 ? 4 : 0) +
+        (native.maxZoom > 1.5 || native.minZoom < 0.9 ? 2 : 0) +
+        (native.isTopLevel ? 1 : 0);
+    } else {
+      const meta = parseLensMeta(label, idx);
+      multiplier = meta.multiplier;
+      autoSwitchable = !isFailed && meta.autoSwitchable;
+    }
+
     return {
       deviceId: dev.deviceId,
       label,
-      shortLabel: meta.autoSwitchable
-        ? formatLensShortLabel(meta.multiplier)
+      shortLabel: autoSwitchable
+        ? formatLensShortLabel(multiplier)
         : `L${idx + 1}`,
-      approxMultiplier: meta.multiplier,
+      approxMultiplier: multiplier,
       facing: targetFacing,
-      autoSwitchable: meta.autoSwitchable,
+      autoSwitchable,
+      nativePriority,
     };
   });
 
-  rawList.sort((a, b) => a.approxMultiplier - b.approxMultiplier);
+  // Sort by focal multiplier; on ties prefer logical/wide-range Camera2 entry first.
+  rawList.sort((a, b) => {
+    const diff = a.approxMultiplier - b.approxMultiplier;
+    if (Math.abs(diff) > 0.01) return diff;
+    return b.nativePriority - a.nativePriority;
+  });
 
   const seen = new Map<string, number>();
-  return rawList.map((lens, idx) => {
+  return rawList.map((entry, idx) => {
+    const {nativePriority: _p, ...lens} = entry;
     const count = seen.get(lens.shortLabel) ?? 0;
     seen.set(lens.shortLabel, count + 1);
     if (count > 0) {
@@ -380,6 +519,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
 
     const zoomRef = useRef(zoom);
     const activeLensMultRef = useRef(activeLensMultiplier);
+    const lensesRef = useRef<CameraLensInfo[]>([]);
+    const failedDeviceIdsRef = useRef<Set<string>>(new Set());
     const hwZoomRangeRef = useRef<ZoomCapabilities | null>(null);
     const digitalCropScaleRef = useRef(1.0);
     const focusTimerRef = useRef<number | null>(null);
@@ -476,7 +617,10 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     }, []);
 
     useEffect(() => {
-      activeLensMultRef.current = activeLensMultiplier;
+      // Only let React prop override once a stream is active and matches if prop differs
+      if (Number.isFinite(activeLensMultiplier) && activeLensMultiplier > 0) {
+        activeLensMultRef.current = activeLensMultiplier;
+      }
       if (modeRef.current === 'camera') {
         void applyZoomToActiveTrack(zoomRef.current);
       }
@@ -711,9 +855,12 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       };
 
       const acquireStream = async (): Promise<MediaStream> => {
-        const targetVideo: MediaTrackConstraints = selectedDeviceId
+        const useSelected =
+          Boolean(selectedDeviceId) &&
+          !failedDeviceIdsRef.current.has(selectedDeviceId as string);
+        const targetVideo: MediaTrackConstraints = useSelected
           ? {
-              deviceId: {exact: selectedDeviceId},
+              deviceId: {exact: selectedDeviceId as string},
               width: {ideal: 1920},
               height: {ideal: 1920},
             }
@@ -728,15 +875,23 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             audio: false,
           });
         } catch {
-          const fallbackVideo: MediaTrackConstraints = selectedDeviceId
-            ? {deviceId: {exact: selectedDeviceId}}
-            : {
-                facingMode: {ideal: facingMode},
-                width: {ideal: 1280},
-                height: {ideal: 1280},
-              };
+          if (useSelected) {
+            try {
+              return await navigator.mediaDevices.getUserMedia({
+                video: {deviceId: {exact: selectedDeviceId as string}},
+                audio: false,
+              });
+            } catch {
+              // Remember inaccessible sub-camera so auto-switch stops retrying it
+              failedDeviceIdsRef.current.add(selectedDeviceId as string);
+            }
+          }
           return await navigator.mediaDevices.getUserMedia({
-            video: fallbackVideo,
+            video: {
+              facingMode: {ideal: facingMode},
+              width: {ideal: 1280},
+              height: {ideal: 1280},
+            },
             audio: false,
           });
         }
@@ -760,6 +915,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           return;
         }
 
+        const nativeLenses = getNativeCameraLenses();
+
         try {
           const stream = await acquireStream();
           if (cancelled || hiddenByAppRef.current) {
@@ -768,6 +925,13 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           }
           streamRef.current = stream;
           const track = stream.getVideoTracks()[0];
+          let activeTrackDeviceId: string | null = null;
+          let activeHwRange: ZoomCapabilities | null = null;
+          let opticalStops = collectOpticalStops(
+            nativeLenses,
+            lensesRef.current,
+            facingMode
+          );
 
           if (track) {
             track.onended = () => {
@@ -777,7 +941,30 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             };
 
             const trackSettings = track.getSettings?.() ?? {};
-            onActiveDeviceChangeRef.current?.(trackSettings.deviceId ?? null);
+            activeTrackDeviceId = trackSettings.deviceId ?? null;
+            onActiveDeviceChangeRef.current?.(activeTrackDeviceId);
+
+            // Synchronously resolve the active lens multiplier BEFORE applying zoom
+            // so switching e.g. from 1× to 3× never double-crops with the stale multiplier.
+            const matchedNative = matchNativeLens(
+              activeTrackDeviceId ?? undefined,
+              track.label || '',
+              nativeLenses,
+              facingMode
+            );
+            const matchedLens = lensesRef.current.find(
+              (l) => l.deviceId === (activeTrackDeviceId ?? selectedDeviceId)
+            );
+            if (matchedNative && matchedNative.eqMm > 5) {
+              activeLensMultRef.current = matchedNative.multiplier;
+            } else if (matchedLens) {
+              activeLensMultRef.current = matchedLens.approxMultiplier;
+            } else if (track.label) {
+              const meta = parseLensMeta(track.label, 0);
+              if (meta.autoSwitchable) {
+                activeLensMultRef.current = meta.multiplier;
+              }
+            }
 
             const caps = (
               track.getCapabilities ? track.getCapabilities() : {}
@@ -790,14 +977,15 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
               typeof caps.zoom.max === 'number' &&
               caps.zoom.max > caps.zoom.min
             ) {
-              const range: ZoomCapabilities = {
+              activeHwRange = {
                 min: caps.zoom.min,
                 max: caps.zoom.max,
                 step: typeof caps.zoom.step === 'number' ? caps.zoom.step : 0.1,
                 hasHwZoom: true,
+                opticalStops,
               };
-              hwZoomRangeRef.current = range;
-              onZoomCapabilitiesRef.current?.(range);
+              hwZoomRangeRef.current = activeHwRange;
+              onZoomCapabilitiesRef.current?.(activeHwRange);
             } else {
               hwZoomRangeRef.current = null;
               onZoomCapabilitiesRef.current?.({
@@ -805,6 +993,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
                 max: 5,
                 step: 0.1,
                 hasHwZoom: false,
+                opticalStops,
               });
             }
 
@@ -816,7 +1005,45 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
               .enumerateDevices()
               .then((devices) => {
                 if (cancelled) return;
-                onLensesDetectedRef.current?.(buildLensList(devices, facingMode));
+                const detected = buildLensList(
+                  devices,
+                  facingMode,
+                  nativeLenses,
+                  failedDeviceIdsRef.current
+                );
+                lensesRef.current = detected;
+                onLensesDetectedRef.current?.(detected);
+
+                // Re-sync multiplier & opticalStops if enumerateDevices refined lens mapping
+                const activeEntry = activeTrackDeviceId
+                  ? detected.find((l) => l.deviceId === activeTrackDeviceId)
+                  : undefined;
+                if (
+                  activeEntry &&
+                  Math.abs(activeEntry.approxMultiplier - activeLensMultRef.current) > 0.02
+                ) {
+                  activeLensMultRef.current = activeEntry.approxMultiplier;
+                  void applyZoomToActiveTrack(zoomRef.current);
+                }
+
+                const refinedStops = collectOpticalStops(
+                  nativeLenses,
+                  detected,
+                  facingMode
+                );
+                if (refinedStops.length > opticalStops.length) {
+                  opticalStops = refinedStops;
+                  const baseRange = activeHwRange ?? {
+                    min: 1,
+                    max: 5,
+                    step: 0.1,
+                    hasHwZoom: false,
+                  };
+                  onZoomCapabilitiesRef.current?.({
+                    ...baseRange,
+                    opticalStops: refinedStops,
+                  });
+                }
               })
               .catch(() => {});
           }

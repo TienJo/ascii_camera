@@ -245,16 +245,57 @@ jobs:
           main_java = f"""package {pkg};
 
           import android.Manifest;
+          import android.content.Context;
           import android.content.pm.PackageManager;
+          import android.hardware.camera2.CameraCharacteristics;
+          import android.hardware.camera2.CameraManager;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.util.Range;
+          import android.util.SizeF;
           import android.webkit.JavascriptInterface;
           import androidx.annotation.NonNull;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
           import com.getcapacitor.BridgeActivity;
+          import java.util.ArrayList;
+          import java.util.HashMap;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Set;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
 
           public class MainActivity extends BridgeActivity {{
               private static final int CAMERA_PERMISSION_REQUEST_CODE = 1001;
+
+              private static float computeEq35mm(CameraCharacteristics chars) {{
+                  float[] focals = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                  SizeF sensor = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                  if (focals == null || focals.length == 0 || sensor == null) {{
+                      return 0f;
+                  }}
+                  float w = sensor.getWidth();
+                  float h = sensor.getHeight();
+                  if (w <= 0.5f || h <= 0.5f || focals[0] <= 0.1f) {{
+                      return 0f;
+                  }}
+                  float diag = (float) Math.sqrt(w * w + h * h);
+                  if (diag <= 0.5f) {{
+                      return 0f;
+                  }}
+                  return focals[0] * (43.2666f / diag);
+              }}
+
+              private static float roundLensMultiplier(float raw) {{
+                  float[] common = new float[]{{0.5f, 0.6f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f, 5.0f, 10.0f}};
+                  for (float c : common) {{
+                      if (Math.abs(raw - c) <= 0.09f) {{
+                          return c;
+                      }}
+                  }}
+                  return Math.round(raw * 10.0f) / 10.0f;
+              }}
 
               private class AndroidCameraBridge {{
                   @JavascriptInterface
@@ -278,6 +319,131 @@ jobs:
                               );
                           }}
                       }});
+                  }}
+
+                  @JavascriptInterface
+                  public String getCameraLensesJson() {{
+                      JSONArray result = new JSONArray();
+                      try {{
+                          CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+                          if (manager == null) {{
+                              return "[]";
+                          }}
+                          String[] ids = manager.getCameraIdList();
+                          List<JSONObject> entries = new ArrayList<>();
+                          Map<String, JSONObject> entryById = new HashMap<>();
+                          float baseEqMm = 0f;
+
+                          // Pass 1: register all top-level cameras first so isTopLevel and zoom ratio range are authoritative.
+                          for (String id : ids) {{
+                              CameraCharacteristics chars = manager.getCameraCharacteristics(id);
+                              Integer facingVal = chars.get(CameraCharacteristics.LENS_FACING);
+                              if (facingVal == null) continue;
+                              String facing = (facingVal == CameraCharacteristics.LENS_FACING_FRONT)
+                                  ? "user"
+                                  : (facingVal == CameraCharacteristics.LENS_FACING_BACK ? "environment" : "other");
+                              if ("other".equals(facing)) continue;
+
+                              float eqMm = computeEq35mm(chars);
+                              float minZoom = 1.0f;
+                              float maxZoom = 1.0f;
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {{
+                                  Range<Float> zRange = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+                                  if (zRange != null) {{
+                                      minZoom = zRange.getLower();
+                                      maxZoom = zRange.getUpper();
+                                  }}
+                              }} else {{
+                                  Float maxDigital = chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+                                  if (maxDigital != null && maxDigital > 1.0f) {{
+                                      maxZoom = maxDigital;
+                                  }}
+                              }}
+
+                              JSONArray physArr = new JSONArray();
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {{
+                                  Set<String> physIds = chars.getPhysicalCameraIds();
+                                  if (physIds != null) {{
+                                      for (String pid : physIds) {{
+                                          physArr.put(pid);
+                                      }}
+                                  }}
+                              }}
+
+                              JSONObject obj = new JSONObject();
+                              obj.put("cameraId", id);
+                              obj.put("facing", facing);
+                              obj.put("eqMm", Math.round(eqMm * 10.0f) / 10.0f);
+                              obj.put("minZoom", Math.round(minZoom * 100.0f) / 100.0f);
+                              obj.put("maxZoom", Math.round(maxZoom * 100.0f) / 100.0f);
+                              obj.put("isTopLevel", true);
+                              obj.put("physicalIds", physArr);
+                              entries.add(obj);
+                              entryById.put(id, obj);
+
+                              if ("environment".equals(facing) && eqMm >= 18f && eqMm <= 34f && baseEqMm <= 0f) {{
+                                  baseEqMm = eqMm;
+                              }}
+                          }}
+
+                          // Pass 2: add any hidden physical rear sub-cameras referenced by logical multi-cameras.
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {{
+                              List<JSONObject> topLevelSnapshot = new ArrayList<>(entries);
+                              for (JSONObject topObj : topLevelSnapshot) {{
+                                  if (!"environment".equals(topObj.optString("facing"))) continue;
+                                  JSONArray physArr = topObj.optJSONArray("physicalIds");
+                                  if (physArr == null) continue;
+                                  for (int i = 0; i < physArr.length(); i++) {{
+                                      String pid = physArr.optString(i, "");
+                                      if (pid.isEmpty() || entryById.containsKey(pid)) continue;
+                                      try {{
+                                          CameraCharacteristics pChars = manager.getCameraCharacteristics(pid);
+                                          float pEq = computeEq35mm(pChars);
+                                          if (pEq > 5f) {{
+                                              JSONObject pObj = new JSONObject();
+                                              pObj.put("cameraId", pid);
+                                              pObj.put("facing", "environment");
+                                              pObj.put("eqMm", Math.round(pEq * 10.0f) / 10.0f);
+                                              pObj.put("minZoom", 1.0);
+                                              pObj.put("maxZoom", 1.0);
+                                              pObj.put("isTopLevel", false);
+                                              pObj.put("physicalIds", new JSONArray());
+                                              entries.add(pObj);
+                                              entryById.put(pid, pObj);
+                                          }}
+                                      }} catch (Exception ignored) {{
+                                      }}
+                                  }}
+                              }}
+                          }}
+
+                          if (baseEqMm <= 0f) {{
+                              float bestDist = 9999f;
+                              for (JSONObject obj : entries) {{
+                                  if (!"environment".equals(obj.optString("facing"))) continue;
+                                  float eq = (float) obj.optDouble("eqMm", 0);
+                                  if (eq <= 5f) continue;
+                                  float d = Math.abs(eq - 24f);
+                                  if (d < bestDist) {{
+                                      bestDist = d;
+                                      baseEqMm = eq;
+                                  }}
+                              }}
+                          }}
+                          if (baseEqMm <= 0f) {{
+                              baseEqMm = 24f;
+                          }}
+
+                          for (JSONObject obj : entries) {{
+                              float eq = (float) obj.optDouble("eqMm", 0);
+                              float mult = eq > 5f ? roundLensMultiplier(eq / baseEqMm) : 1.0f;
+                              obj.put("multiplier", mult);
+                              result.put(obj);
+                          }}
+                      }} catch (Exception ignored) {{
+                          return "[]";
+                      }}
+                      return result.toString();
                   }}
               }}
 
