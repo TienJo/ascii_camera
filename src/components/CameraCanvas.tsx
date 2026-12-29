@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import {Sun} from 'lucide-react';
 import {AsciiShaderEngine} from '../engine/asciiShader';
 import {DitherRenderer} from '../engine/ditherRenderer';
 import {FilmShaderEngine} from '../engine/filmShader';
@@ -29,7 +30,13 @@ declare global {
     AndroidCameraBridge?: {
       hasCameraPermission: () => boolean;
       requestCameraPermission: () => void;
+      isNativeCameraSupported?: () => boolean;
       getCameraLensesJson?: () => string;
+      startNativeCamera?: (lensId: string, initialZoom: number) => boolean;
+      stopNativeCamera?: () => void;
+      setNativeZoom?: (zoom: number) => string;
+      triggerNativeFocus?: (normX: number, normY: number) => void;
+      getNativeCameraStateJson?: () => string;
     };
   }
 }
@@ -42,7 +49,39 @@ interface NativeCameraLens {
   minZoom: number;
   maxZoom: number;
   isTopLevel: boolean;
+  isLogical?: boolean;
+  isVirtualZoomStop?: boolean;
+  canOpenDirectly?: boolean;
+  parentLogicalId?: string;
+  source?: string;
   physicalIds?: string[];
+}
+
+interface NativeCameraState {
+  running?: boolean;
+  activeCameraId?: string;
+  requestedId?: string;
+  facing?: 'environment' | 'user';
+  activeLensMult?: number;
+  minZoom?: number;
+  maxZoom?: number;
+  hasHwZoom?: boolean;
+  appliedHwZoom?: number;
+  frameSeq?: number;
+  width?: number;
+  height?: number;
+  rotationDeg?: number;
+  mirror?: boolean;
+  error?: string;
+}
+
+function isNativeCameraMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.AndroidCameraBridge?.isNativeCameraSupported?.());
+  } catch {
+    return false;
+  }
 }
 
 export interface ZoomCapabilities {
@@ -108,6 +147,7 @@ interface FocusReticleState {
   id: number;
   x: number;
   y: number;
+  placeLeft: boolean;
 }
 
 interface ActiveFrameSource {
@@ -212,6 +252,17 @@ function getNativeCameraLenses(): NativeCameraLens[] {
             ? Number(item.maxZoom)
             : 1,
         isTopLevel: Boolean(item.isTopLevel),
+        isLogical: Boolean(item.isLogical),
+        isVirtualZoomStop: Boolean(item.isVirtualZoomStop),
+        canOpenDirectly:
+          item.canOpenDirectly !== undefined
+            ? Boolean(item.canOpenDirectly)
+            : Boolean(item.isTopLevel),
+        parentLogicalId:
+          typeof item.parentLogicalId === 'string'
+            ? item.parentLogicalId
+            : undefined,
+        source: typeof item.source === 'string' ? item.source : undefined,
         physicalIds: Array.isArray(item.physicalIds)
           ? item.physicalIds.map((p: unknown) => String(p))
           : [],
@@ -219,6 +270,76 @@ function getNativeCameraLenses(): NativeCameraLens[] {
   } catch {
     return [];
   }
+}
+
+function buildNativeLensList(
+  nativeLenses: NativeCameraLens[],
+  targetFacing: 'environment' | 'user'
+): CameraLensInfo[] {
+  const candidates = nativeLenses.filter((n) => n.facing === targetFacing);
+  if (candidates.length === 0) return [];
+
+  const priority = (n: NativeCameraLens): number => {
+    let score = 0;
+    if (n.isTopLevel) score += 20;
+    if (n.isLogical) score += 10;
+    if (n.source === 'physical') score += 6;
+    if (n.source === 'probe') score += 4;
+    if (n.isVirtualZoomStop) score += 2;
+    if (n.maxZoom > 1.5 || n.minZoom < 0.9) score += 3;
+    return score;
+  };
+
+  if (targetFacing === 'user') {
+    const sorted = [...candidates].sort((a, b) => priority(b) - priority(a));
+    const front = sorted[0];
+    return [
+      {
+        deviceId: front.cameraId,
+        label: '前置鏡頭',
+        shortLabel: '1×',
+        approxMultiplier: 1,
+        facing: 'user',
+        autoSwitchable: true,
+      },
+    ];
+  }
+
+  // Group rear lenses by optical multiplier bucket and keep highest-priority entry per focal stop.
+  const buckets = new Map<string, NativeCameraLens>();
+  const valid = candidates.filter(
+    (n) => n.multiplier >= 0.4 && n.multiplier <= 15
+  );
+  for (const lens of valid) {
+    const bucketKey = formatLensShortLabel(lens.multiplier);
+    const prev = buckets.get(bucketKey);
+    if (!prev || priority(lens) > priority(prev)) {
+      buckets.set(bucketKey, lens);
+    }
+  }
+
+  const deduped = Array.from(buckets.values()).sort(
+    (a, b) => a.multiplier - b.multiplier
+  );
+
+  return deduped.map((n) => {
+    const shortLabel = formatLensShortLabel(n.multiplier);
+    const mmLabel = n.eqMm > 5 ? ` ${Math.round(n.eqMm)}mm` : '';
+    const desc =
+      n.multiplier < 0.9
+        ? '超廣角'
+        : n.multiplier > 1.25
+          ? '長焦'
+          : '主鏡頭';
+    return {
+      deviceId: n.cameraId,
+      label: `${desc} ${shortLabel}${mmLabel}`,
+      shortLabel,
+      approxMultiplier: n.multiplier,
+      facing: 'environment',
+      autoSwitchable: true,
+    };
+  });
 }
 
 function extractCamera2Id(label: string): string | null {
@@ -420,21 +541,25 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
- * Produces a centered cropped offscreen canvas when digital crop > 1.0 so ALL
- * 7 artistic modes (char, pixel, threshold, dither, jitter, strokes, pbn) zoom smoothly.
+ * Produces a centered cropped and exposure-adjusted offscreen canvas so ALL
+ * 7 artistic modes (char, pixel, threshold, dither, jitter, strokes, pbn)
+ * respond smoothly to both zoom and focus-slide brightness (EV).
  */
 function prepareCroppedSource(
   active: ActiveFrameSource,
   cropScale: number,
-  cropCanvas: HTMLCanvasElement
+  cropCanvas: HTMLCanvasElement,
+  evBias = 0
 ): ActiveFrameSource {
-  if (cropScale <= 1.005) {
+  const needsCrop = cropScale > 1.005;
+  const needsEv = Math.abs(evBias) >= 0.02;
+  if (!needsCrop && !needsEv) {
     return active;
   }
-  const cw = Math.max(16, Math.round(active.width / cropScale));
-  const ch = Math.max(16, Math.round(active.height / cropScale));
-  const sx = (active.width - cw) / 2;
-  const sy = (active.height - ch) / 2;
+  const cw = needsCrop ? Math.max(16, Math.round(active.width / cropScale)) : active.width;
+  const ch = needsCrop ? Math.max(16, Math.round(active.height / cropScale)) : active.height;
+  const sx = needsCrop ? (active.width - cw) / 2 : 0;
+  const sy = needsCrop ? (active.height - ch) / 2 : 0;
 
   if (cropCanvas.width !== cw || cropCanvas.height !== ch) {
     cropCanvas.width = cw;
@@ -445,8 +570,41 @@ function prepareCroppedSource(
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
   ctx.clearRect(0, 0, cw, ch);
   ctx.drawImage(active.el, sx, sy, cw, ch, 0, 0, cw, ch);
+
+  if (needsEv) {
+    if (evBias > 0) {
+      // GPU-accelerated linear exposure gain (works identically across Safari, WebView & Chrome)
+      const extraGain = Math.pow(2, evBias * 0.85) - 1;
+      let remaining = extraGain;
+      ctx.globalCompositeOperation = 'lighter';
+      while (remaining > 0.01) {
+        const pass = Math.min(1, remaining);
+        ctx.globalAlpha = pass;
+        ctx.drawImage(active.el, sx, sy, cw, ch, 0, 0, cw, ch);
+        remaining -= pass;
+      }
+      // Subtle highlight lift at extreme +EV so dark scenes remain legible
+      if (evBias > 0.9) {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = Math.min(0.18, (evBias - 0.9) * 0.14);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, cw, ch);
+      }
+    } else {
+      // Multiplicative shadow pull toward black
+      const attenuation = 1 - Math.pow(2, evBias * 0.85);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = clamp(attenuation, 0, 0.88);
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, cw, ch);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
 
   return {
     el: cropCanvas,
@@ -490,6 +648,17 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const ditherCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const extra2dCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const nativeFrameCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const nativeFrameReadyRef = useRef(false);
+    const nativeMirrorRef = useRef(false);
+    const nativeModeRef = useRef(false);
+    const lastNativeSeqRef = useRef(0);
+    const nativePumpBusyRef = useRef(false);
+    const nativePumpTimerRef = useRef<number | null>(null);
+    const lastNativeActiveIdRef = useRef<string | null>(null);
+    const lastNativeCapsKeyRef = useRef<string>('');
+    const nativeReadyFiredRef = useRef(false);
+    const nativeLensesRef = useRef<NativeCameraLens[]>([]);
 
     const engineRef = useRef<AsciiShaderEngine | null>(null);
     const filmEngineRef = useRef<FilmShaderEngine | null>(null);
@@ -525,6 +694,14 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const digitalCropScaleRef = useRef(1.0);
     const focusTimerRef = useRef<number | null>(null);
     const focusResetRef = useRef<number | null>(null);
+    const evBiasRef = useRef(0);
+    const evDragRef = useRef<{
+      pointerId: number;
+      startY: number;
+      startEv: number;
+      adjusted: boolean;
+      crossedZero: boolean;
+    } | null>(null);
 
     const recorderRef = useRef<MediaRecorder | null>(null);
     const chunksRef = useRef<Blob[]>([]);
@@ -538,6 +715,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const [focusReticle, setFocusReticle] = useState<FocusReticleState | null>(
       null
     );
+    const [evBias, setEvBias] = useState(0);
+    const [isAdjustingEv, setIsAdjustingEv] = useState(false);
 
     const onCameraErrorRef = useRef(onCameraError);
     const onCameraReadyRef = useRef(onCameraReady);
@@ -592,6 +771,31 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     }, [uploadedKind]);
 
     const applyZoomToActiveTrack = useCallback(async (requestedZoom: number) => {
+      if (nativeModeRef.current && window.AndroidCameraBridge?.setNativeZoom) {
+        try {
+          const raw = window.AndroidCameraBridge.setNativeZoom(requestedZoom);
+          const parsed = raw ? JSON.parse(raw) : {};
+          const lensBase =
+            Number.isFinite(Number(parsed.activeLensMult)) &&
+            Number(parsed.activeLensMult) > 0
+              ? Number(parsed.activeLensMult)
+              : Math.max(0.4, activeLensMultRef.current);
+          const appliedHw =
+            Number.isFinite(Number(parsed.appliedHw)) &&
+            Number(parsed.appliedHw) > 0
+              ? Number(parsed.appliedHw)
+              : 1;
+          const relativeZoom = Math.max(0.4, requestedZoom / lensBase);
+          digitalCropScaleRef.current = Math.max(
+            1.0,
+            relativeZoom / Math.max(appliedHw, 0.25)
+          );
+          return;
+        } catch {
+          // Fall through to digital crop calculation
+        }
+      }
+
       const lensBase = Math.max(0.4, activeLensMultRef.current);
       const relativeZoom = Math.max(0.5, requestedZoom / lensBase);
       const stream = streamRef.current;
@@ -610,7 +814,18 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           );
           return;
         } catch {
-          // Fall back to crisp digital crop if driver rejects zoom constraint
+          try {
+            await track.applyConstraints({
+              zoom: hwTarget,
+            } as unknown as MediaTrackConstraints);
+            digitalCropScaleRef.current = Math.max(
+              1.0,
+              relativeZoom / Math.max(hwTarget, 0.25)
+            );
+            return;
+          } catch {
+            // Fall back to crisp digital crop if driver rejects zoom constraint
+          }
         }
       }
       digitalCropScaleRef.current = Math.max(1.0, relativeZoom);
@@ -635,7 +850,25 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       }
     }, [zoom, applyZoomToActiveTrack]);
 
+    const stopNativePump = useCallback(() => {
+      if (nativePumpTimerRef.current !== null) {
+        window.clearTimeout(nativePumpTimerRef.current);
+        nativePumpTimerRef.current = null;
+      }
+      nativePumpBusyRef.current = false;
+    }, []);
+
     const stopCameraStream = useCallback(() => {
+      stopNativePump();
+      if (nativeModeRef.current) {
+        try {
+          window.AndroidCameraBridge?.stopNativeCamera?.();
+        } catch {
+          // Ignore teardown errors
+        }
+        nativeModeRef.current = false;
+        nativeReadyFiredRef.current = false;
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => {
           track.onended = null;
@@ -647,7 +880,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         videoElRef.current.srcObject = null;
       }
       hwZoomRangeRef.current = null;
-    }, []);
+    }, [stopNativePump]);
 
     const safeRestartCamera = useCallback(() => {
       if (modeRef.current !== 'camera') return;
@@ -666,6 +899,12 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       const mode = modeRef.current;
       const video = videoElRef.current;
       if (mode === 'camera') {
+        if (nativeModeRef.current) {
+          if (!nativeFrameReadyRef.current) {
+            safeRestartCamera();
+          }
+          return;
+        }
         const stream = streamRef.current;
         const hasLiveTrack =
           !!stream &&
@@ -701,6 +940,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         // Release camera hardware cleanly while app is minimized so Android Camera2 HAL
         // never leaves a frozen zombie decoder session on return.
         if (modeRef.current === 'camera' && !recorderRef.current) {
+          nativeFrameReadyRef.current = false;
           stopCameraStream();
         }
       };
@@ -715,6 +955,12 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           resumeTimerRef.current = null;
           if (hiddenByAppRef.current || pausedRef.current) return;
           if (modeRef.current !== 'camera') return;
+          if (isNativeCameraMode()) {
+            if (!nativeModeRef.current || !nativeFrameReadyRef.current) {
+              safeRestartCamera();
+            }
+            return;
+          }
           const stream = streamRef.current;
           const hasHealthyTrack =
             !!stream &&
@@ -761,11 +1007,13 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       const ditherCanvas = document.createElement('canvas');
       const extra2dCanvas = document.createElement('canvas');
       const cropCanvas = document.createElement('canvas');
+      const nativeFrameCanvas = document.createElement('canvas');
       glCanvasRef.current = glCanvas;
       filmCanvasRef.current = filmCanvas;
       ditherCanvasRef.current = ditherCanvas;
       extra2dCanvasRef.current = extra2dCanvas;
       cropCanvasRef.current = cropCanvas;
+      nativeFrameCanvasRef.current = nativeFrameCanvas;
 
       const initAscii = () => {
         try {
@@ -897,15 +1145,210 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         }
       };
 
-      const startCamera = async () => {
-        stopCameraStream();
-        if (
-          typeof navigator === 'undefined' ||
-          !navigator.mediaDevices ||
-          !navigator.mediaDevices.getUserMedia
-        ) {
+      const startNativeCameraFlow = async (nativeLenses: NativeCameraLens[]) => {
+        const detected = buildNativeLensList(nativeLenses, facingMode);
+        nativeLensesRef.current = nativeLenses;
+        lensesRef.current = detected;
+        onLensesDetectedRef.current?.(detected);
+
+        const defaultLensId =
+          selectedDeviceId &&
+          detected.some((l) => l.deviceId === selectedDeviceId)
+            ? selectedDeviceId
+            : facingMode === 'user'
+              ? '__front__'
+              : '__rear__';
+
+        const opticalStops = collectOpticalStops(
+          nativeLenses,
+          detected,
+          facingMode
+        );
+        const targetMeta = nativeLenses.find(
+          (n) => n.cameraId === defaultLensId
+        );
+        if (targetMeta && targetMeta.multiplier > 0) {
+          activeLensMultRef.current = targetMeta.isVirtualZoomStop
+            ? 1
+            : targetMeta.multiplier;
+        } else {
+          activeLensMultRef.current = 1;
+        }
+
+        nativeModeRef.current = true;
+        nativeReadyFiredRef.current = false;
+        lastNativeSeqRef.current = 0;
+        lastNativeActiveIdRef.current = null;
+        lastNativeCapsKeyRef.current = '';
+
+        const started =
+          window.AndroidCameraBridge?.startNativeCamera?.(
+            defaultLensId,
+            zoomRef.current
+          ) ?? false;
+        if (!started) {
+          nativeModeRef.current = false;
           onCameraErrorRef.current('unavailable');
           return;
+        }
+
+        const schedulePoll = (delayMs: number) => {
+          if (cancelled || !nativeModeRef.current) return;
+          nativePumpTimerRef.current = window.setTimeout(() => {
+            nativePumpTimerRef.current = null;
+            void pollNativeFrame();
+          }, delayMs);
+        };
+
+        const pollNativeFrame = async () => {
+          if (cancelled || !nativeModeRef.current || hiddenByAppRef.current || pausedRef.current) {
+            return;
+          }
+          if (nativePumpBusyRef.current) {
+            schedulePoll(16);
+            return;
+          }
+
+          let state: NativeCameraState = {};
+          try {
+            const raw = window.AndroidCameraBridge?.getNativeCameraStateJson?.();
+            if (raw) state = JSON.parse(raw);
+          } catch {
+            schedulePoll(60);
+            return;
+          }
+
+          if (state.error === 'denied') {
+            onCameraErrorRef.current('denied');
+            schedulePoll(300);
+            return;
+          }
+          if (state.error && !state.running) {
+            onCameraErrorRef.current('unavailable');
+            schedulePoll(300);
+            return;
+          }
+
+          if (
+            state.activeCameraId &&
+            state.activeCameraId !== lastNativeActiveIdRef.current
+          ) {
+            lastNativeActiveIdRef.current = state.activeCameraId;
+            onActiveDeviceChangeRef.current?.(state.activeCameraId);
+          }
+
+          if (
+            typeof state.activeLensMult === 'number' &&
+            state.activeLensMult > 0
+          ) {
+            activeLensMultRef.current = state.activeLensMult;
+          }
+
+          const minZ =
+            typeof state.minZoom === 'number' && state.minZoom > 0
+              ? state.minZoom
+              : 1;
+          const maxZ =
+            typeof state.maxZoom === 'number' && state.maxZoom >= minZ
+              ? state.maxZoom
+              : 5;
+          const hasHw = Boolean(state.hasHwZoom);
+          const capsKey = `${minZ}|${maxZ}|${hasHw}|${opticalStops.join(',')}`;
+          if (capsKey !== lastNativeCapsKeyRef.current) {
+            lastNativeCapsKeyRef.current = capsKey;
+            const caps: ZoomCapabilities = {
+              min: minZ,
+              max: maxZ,
+              step: 0.05,
+              hasHwZoom: hasHw,
+              opticalStops,
+            };
+            hwZoomRangeRef.current = caps;
+            onZoomCapabilitiesRef.current?.(caps);
+            void applyZoomToActiveTrack(zoomRef.current);
+          }
+
+          const seq = Number(state.frameSeq ?? 0);
+          if (seq <= 0 || seq === lastNativeSeqRef.current) {
+            schedulePoll(state.running ? 16 : 60);
+            return;
+          }
+
+          nativePumpBusyRef.current = true;
+          try {
+            const resp = await fetch(`/__native_cam/frame?s=${seq}`, {
+              cache: 'no-store',
+            });
+            if (cancelled || !nativeModeRef.current) return;
+            if (resp.status === 200) {
+              const rot = parseInt(resp.headers.get('X-Frame-Rot') || '90', 10) || 0;
+              const mirrorHdr = resp.headers.get('X-Frame-Mirror') === '1';
+              const hdrSeq =
+                parseInt(resp.headers.get('X-Frame-Seq') || String(seq), 10) ||
+                seq;
+              const blob = await resp.blob();
+              if (cancelled || !nativeModeRef.current) return;
+              const bitmap = await createImageBitmap(blob);
+              try {
+                const targetCanvas = nativeFrameCanvasRef.current;
+                if (targetCanvas) {
+                  const swap = rot === 90 || rot === 270;
+                  const outW = swap ? bitmap.height : bitmap.width;
+                  const outH = swap ? bitmap.width : bitmap.height;
+                  if (targetCanvas.width !== outW || targetCanvas.height !== outH) {
+                    targetCanvas.width = outW;
+                    targetCanvas.height = outH;
+                  }
+                  const ctx = targetCanvas.getContext('2d');
+                  if (ctx) {
+                    ctx.save();
+                    ctx.setTransform(1, 0, 0, 1, 0, 0);
+                    ctx.translate(outW / 2, outH / 2);
+                    ctx.rotate((rot * Math.PI) / 180);
+                    ctx.drawImage(
+                      bitmap,
+                      -bitmap.width / 2,
+                      -bitmap.height / 2
+                    );
+                    ctx.restore();
+                  }
+                  nativeMirrorRef.current = mirrorHdr;
+                  nativeFrameReadyRef.current = true;
+                  lastNativeSeqRef.current = hdrSeq;
+                  if (!nativeReadyFiredRef.current) {
+                    nativeReadyFiredRef.current = true;
+                    onCameraReadyRef.current();
+                  }
+                }
+              } finally {
+                bitmap.close();
+              }
+            }
+          } catch {
+            // Keep polling across transient WebView decode hiccups
+          } finally {
+            nativePumpBusyRef.current = false;
+          }
+
+          schedulePoll(12);
+        };
+
+        schedulePoll(40);
+      };
+
+      const startCamera = async () => {
+        stopCameraStream();
+        const nativeSupported = isNativeCameraMode();
+
+        if (!nativeSupported) {
+          if (
+            typeof navigator === 'undefined' ||
+            !navigator.mediaDevices ||
+            !navigator.mediaDevices.getUserMedia
+          ) {
+            onCameraErrorRef.current('unavailable');
+            return;
+          }
         }
 
         const nativeGranted = await ensureAndroidCameraPermission();
@@ -916,6 +1359,10 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         }
 
         const nativeLenses = getNativeCameraLenses();
+        if (nativeSupported && nativeLenses.length > 0) {
+          await startNativeCameraFlow(nativeLenses);
+          return;
+        }
 
         try {
           const stream = await acquireStream();
@@ -1115,11 +1562,35 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       applyZoomToActiveTrack,
       safeRestartCamera,
       stopCameraStream,
+      stopNativePump,
     ]);
 
-    const handleViewfinderTap = useCallback(
+    const scheduleFocusHide = useCallback((delayMs: number) => {
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+      }
+      focusTimerRef.current = window.setTimeout(() => {
+        setFocusReticle(null);
+        setIsAdjustingEv(false);
+        focusTimerRef.current = null;
+      }, delayMs);
+    }, []);
+
+    const handleResetEvBias = useCallback(
+      (e: React.PointerEvent | React.MouseEvent) => {
+        e.stopPropagation();
+        evBiasRef.current = 0;
+        setEvBias(0);
+        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+          navigator.vibrate(10);
+        }
+      },
+      []
+    );
+
+    const handleViewfinderPointerDown = useCallback(
       (e: React.PointerEvent<HTMLCanvasElement>) => {
-        if (modeRef.current !== 'camera' || pausedRef.current) return;
+        if (pausedRef.current) return;
         const canvas = displayCanvasRef.current;
         const container = containerRef.current;
         if (!canvas || !container) return;
@@ -1130,20 +1601,47 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
 
         const normX = clamp((e.clientX - cRect.left) / cRect.width, 0, 1);
         const normY = clamp((e.clientY - cRect.top) / cRect.height, 0, 1);
-        const localX = e.clientX - boxRect.left;
-        const localY = e.clientY - boxRect.top;
+        const localX = clamp(e.clientX - boxRect.left, 28, Math.max(28, boxRect.width - 28));
+        const localY = clamp(e.clientY - boxRect.top, 58, Math.max(58, boxRect.height - 58));
+        const placeLeft = localX > boxRect.width - 96;
 
+        // Capture pointer so vertical brightness drag continues smoothly anywhere
+        try {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore if unsupported
+        }
+
+        evDragRef.current = {
+          pointerId: e.pointerId,
+          startY: e.clientY,
+          startEv: evBiasRef.current,
+          adjusted: false,
+          crossedZero: evBiasRef.current === 0,
+        };
+
+        if (focusTimerRef.current !== null) {
+          window.clearTimeout(focusTimerRef.current);
+          focusTimerRef.current = null;
+        }
         setFocusReticle({
           id: Date.now(),
           x: localX,
           y: localY,
+          placeLeft,
         });
-        if (focusTimerRef.current !== null) {
-          window.clearTimeout(focusTimerRef.current);
+        setIsAdjustingEv(false);
+
+        if (modeRef.current !== 'camera') return;
+
+        if (nativeModeRef.current && window.AndroidCameraBridge?.triggerNativeFocus) {
+          try {
+            window.AndroidCameraBridge.triggerNativeFocus(normX, normY);
+          } catch {
+            // Ignore focus bridge hiccups
+          }
+          return;
         }
-        focusTimerRef.current = window.setTimeout(() => {
-          setFocusReticle(null);
-        }, 950);
 
         const track = streamRef.current?.getVideoTracks()[0];
         if (!track || track.readyState !== 'live') return;
@@ -1176,13 +1674,85 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
               ],
             })
             .catch(() => {});
-        }, 1400);
+        }, 1600);
       },
       []
     );
 
+    const handleViewfinderPointerMove = useCallback(
+      (e: React.PointerEvent<HTMLCanvasElement>) => {
+        const drag = evDragRef.current;
+        if (!drag || drag.pointerId !== e.pointerId) return;
+        const dy = e.clientY - drag.startY;
+        if (!drag.adjusted && Math.abs(dy) < 6) return;
+
+        if (!drag.adjusted) {
+          drag.adjusted = true;
+          setIsAdjustingEv(true);
+        }
+        if (focusTimerRef.current !== null) {
+          window.clearTimeout(focusTimerRef.current);
+          focusTimerRef.current = null;
+        }
+
+        // Slide UP (-dy) increases brightness (+EV); slide DOWN (+dy) decreases (-EV)
+        const nextEvRaw = clamp(drag.startEv + (-dy / 160) * 2.0, -2.0, 2.0);
+        const nextEv = Math.round(nextEvRaw * 20) / 20;
+        const prevEv = evBiasRef.current;
+        // Subtle snap & haptic detent right at 0.0 EV
+        const snappedEv = Math.abs(nextEv) < 0.07 ? 0 : nextEv;
+        if (snappedEv === 0 && prevEv !== 0 && !drag.crossedZero) {
+          drag.crossedZero = true;
+          if (typeof navigator !== 'undefined' && navigator.vibrate) {
+            navigator.vibrate(10);
+          }
+        } else if (Math.abs(snappedEv) >= 0.15) {
+          drag.crossedZero = false;
+        }
+
+        if (snappedEv !== prevEv) {
+          evBiasRef.current = snappedEv;
+          setEvBias(snappedEv);
+        }
+      },
+      []
+    );
+
+    const handleViewfinderPointerUp = useCallback(
+      (e: React.PointerEvent<HTMLCanvasElement>) => {
+        const drag = evDragRef.current;
+        if (!drag || drag.pointerId !== e.pointerId) return;
+        const wasAdjusted = drag.adjusted;
+        evDragRef.current = null;
+        try {
+          e.currentTarget.releasePointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore if already released
+        }
+        scheduleFocusHide(wasAdjusted ? 1350 : 1050);
+      },
+      [scheduleFocusHide]
+    );
+
     const getActiveSource = (): ActiveFrameSource | null => {
       const mode = modeRef.current;
+      if (mode === 'camera' && nativeModeRef.current) {
+        const frameCanvas = nativeFrameCanvasRef.current;
+        if (
+          frameCanvas &&
+          nativeFrameReadyRef.current &&
+          frameCanvas.width > 0 &&
+          frameCanvas.height > 0
+        ) {
+          return {
+            el: frameCanvas,
+            width: frameCanvas.width,
+            height: frameCanvas.height,
+            mirror: nativeMirrorRef.current,
+          };
+        }
+        return null;
+      }
       if (
         mode === 'camera' ||
         (mode === 'upload' && uploadKindRef.current === 'video')
@@ -1291,21 +1861,26 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
               const innerH = Math.max(64, dims.height - padX * 2 - headerH - footerH);
 
               let renderedCanvas: HTMLCanvasElement | null = null;
+              const liveEv = evBiasRef.current;
               if (ws === 'film' && filmEngine && filmCfg) {
+                const exposedFilmCfg =
+                  Math.abs(liveEv) >= 0.02
+                    ? {...filmCfg, exposure: clamp(filmCfg.exposure + liveEv, -2.5, 2.5)}
+                    : filmCfg;
                 filmEngine.render(
                   active.el,
                   active.width,
                   active.height,
                   innerW,
                   innerH,
-                  filmCfg,
+                  exposedFilmCfg,
                   active.mirror,
                   cropScale
                 );
                 renderedCanvas = filmCanvas;
               } else {
-                // Apply crop zoom universally to ALL 7 art modes
-                const artSrc = prepareCroppedSource(active, cropScale, cropCanvas);
+                // Apply crop zoom & focus-slide brightness universally to ALL 7 art modes
+                const artSrc = prepareCroppedSource(active, cropScale, cropCanvas, liveEv);
                 if (st.mode === 'dither' && ditherEngine) {
                   ditherEngine.render(
                     artSrc.el,
@@ -1426,16 +2001,21 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         const innerW = Math.max(64, hiDims.width - padX * 2);
         const innerH = Math.max(64, hiDims.height - padX * 2 - headerH - footerH);
 
-        const croppedSrc = prepareCroppedSource(active, cropScale, cropCanvas);
+        const liveEv = evBiasRef.current;
+        const croppedSrc = prepareCroppedSource(active, cropScale, cropCanvas, liveEv);
         let renderedCanvas: HTMLCanvasElement | null = null;
         if (ws === 'film' && filmEngine && filmCfg) {
+          const exposedFilmCfg =
+            Math.abs(liveEv) >= 0.02
+              ? {...filmCfg, exposure: clamp(filmCfg.exposure + liveEv, -2.5, 2.5)}
+              : filmCfg;
           filmEngine.render(
             active.el,
             active.width,
             active.height,
             innerW,
             innerH,
-            filmCfg,
+            exposedFilmCfg,
             active.mirror,
             cropScale
           );
@@ -1540,7 +2120,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         const croppedSrc = prepareCroppedSource(
           active,
           digitalCropScaleRef.current,
-          cropCanvas
+          cropCanvas,
+          evBiasRef.current
         );
         const fs = frameRef.current;
         const ditherCfg = settingsRef.current.dither;
@@ -1707,14 +2288,30 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         ) : (
           <canvas
             ref={displayCanvasRef}
-            onPointerDown={handleViewfinderTap}
+            onPointerDown={handleViewfinderPointerDown}
+            onPointerMove={handleViewfinderPointerMove}
+            onPointerUp={handleViewfinderPointerUp}
+            onPointerCancel={handleViewfinderPointerUp}
             className="block max-h-full max-w-full touch-none object-contain shadow-2xl"
             style={{imageRendering: 'auto'}}
             aria-label="即時相機預覽畫面"
           />
         )}
 
-        {/* Crisp tap-to-focus reticle */}
+        {/* Quiet tap-to-reset EV readout shown ONLY while brightness bias is non-zero */}
+        {Math.abs(evBias) >= 0.05 && (
+          <button
+            type="button"
+            onPointerDown={handleResetEvBias}
+            aria-label="重設曝光補償"
+            className="absolute top-3 right-3.5 z-10 flex items-center gap-1 font-mono-tabular text-[11px] font-medium tracking-[0.04em] text-[#ECEFF4] drop-shadow-[0_1px_4px_rgba(0,0,0,0.92)] transition-opacity hover:opacity-80 active:scale-95 cursor-pointer"
+          >
+            <Sun className="h-3 w-3 text-[#ECEFF4]" strokeWidth={1.7} aria-hidden="true" />
+            <span>{evBias > 0 ? `+${evBias.toFixed(1)}` : evBias.toFixed(1)} EV</span>
+          </button>
+        )}
+
+        {/* Swiss minimal tap-to-focus bracket + vertical slide-to-adjust brightness EV rail */}
         {focusReticle && (
           <div
             key={focusReticle.id}
@@ -1722,11 +2319,69 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
               left: `${focusReticle.x}px`,
               top: `${focusReticle.y}px`,
             }}
-            className="pointer-events-none absolute h-16 w-16 -translate-x-1/2 -translate-y-1/2"
+            className="animate-focus-reticle pointer-events-none absolute z-10 h-[58px] w-[58px]"
             aria-hidden="true"
           >
-            <div className="h-full w-full rounded-sm border-[1.5px] border-white/95 shadow-[0_0_8px_rgba(0,0,0,0.65)] transition-transform duration-150" />
-            <div className="absolute top-1/2 left-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/90" />
+            {/* 4 crisp cool-silver corner brackets */}
+            <span className="absolute top-0 left-0 h-3 w-3 border-t-[1.5px] border-l-[1.5px] border-[#ECEFF4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]" />
+            <span className="absolute top-0 right-0 h-3 w-3 border-t-[1.5px] border-r-[1.5px] border-[#ECEFF4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]" />
+            <span className="absolute bottom-0 left-0 h-3 w-3 border-b-[1.5px] border-l-[1.5px] border-[#ECEFF4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]" />
+            <span className="absolute right-0 bottom-0 h-3 w-3 border-r-[1.5px] border-b-[1.5px] border-[#ECEFF4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]" />
+            <span className="absolute top-1/2 left-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ECEFF4] shadow-[0_0_4px_rgba(0,0,0,0.85)]" />
+
+            {/* Vertical EV brightness track (auto-flips to left side near right edge) */}
+            {(() => {
+              const evNorm = (2.0 - evBias) / 4.0; // 0 = top (+2 EV), 1 = bottom (-2 EV)
+              const sunPct = clamp(evNorm * 100, 0, 100);
+              const fillTop = Math.min(50, sunPct);
+              const fillHeight = Math.abs(sunPct - 50);
+              const sideClass = focusReticle.placeLeft ? '-left-8' : '-right-8';
+              const labelSideClass = focusReticle.placeLeft ? 'right-5' : 'left-5';
+              return (
+                <div
+                  className={`absolute top-1/2 flex h-[108px] w-5 -translate-y-1/2 flex-col items-center justify-center transition-opacity duration-150 ${sideClass} ${
+                    isAdjustingEv || Math.abs(evBias) >= 0.05 ? 'opacity-100' : 'opacity-80'
+                  }`}
+                >
+                  {/* Vertical hairline rail */}
+                  <div className="relative h-full w-[1px] bg-[#D8DCE2]/35 shadow-[0_0_3px_rgba(0,0,0,0.85)]">
+                    {/* Zero reference center tick */}
+                    <span className="absolute top-1/2 left-1/2 h-[1px] w-[7px] -translate-x-1/2 -translate-y-1/2 bg-[#ECEFF4]/70" />
+                    {/* Active fill from center to current EV */}
+                    {fillHeight > 0.5 && (
+                      <span
+                        className="absolute left-1/2 w-[1.5px] -translate-x-1/2 bg-[#ECEFF4]"
+                        style={{
+                          top: `${fillTop}%`,
+                          height: `${fillHeight}%`,
+                        }}
+                      />
+                    )}
+                    {/* Sliding sun brightness dial */}
+                    <div
+                      className="absolute left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center"
+                      style={{top: `${sunPct}%`}}
+                    >
+                      <div className="flex h-5 w-5 items-center justify-center rounded-full bg-[#08080A]/55 text-[#ECEFF4] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+                        <Sun
+                          className={`transition-transform duration-100 ${
+                            isAdjustingEv ? 'h-4 w-4 scale-105' : 'h-3.5 w-3.5'
+                          }`}
+                          strokeWidth={1.7}
+                        />
+                      </div>
+                      {(isAdjustingEv || Math.abs(evBias) >= 0.05) && (
+                        <span
+                          className={`absolute whitespace-nowrap font-mono-tabular text-[10px] font-medium tracking-tight text-[#ECEFF4] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${labelSideClass}`}
+                        >
+                          {evBias > 0 ? `+${evBias.toFixed(1)}` : evBias.toFixed(1)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>

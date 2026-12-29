@@ -24,6 +24,12 @@ export type FilmBrand =
   | 'cinestill'
   | 'lomo'
   | 'agfa'
+  | 'harman'
+  | 'foma'
+  | 'rollei'
+  | 'konica'
+  | 'ferrania'
+  | 'orwo'
   | 'alt';
 
 export interface FilmBrandMeta {

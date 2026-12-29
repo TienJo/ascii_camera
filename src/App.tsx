@@ -122,6 +122,8 @@ export default function App() {
   );
   const dockDragStartYRef = useRef<number | null>(null);
   const dockSwipedRef = useRef(false);
+  const subDrawerOpen =
+    dockExpanded && (paramsOpen || (workspaceMode === 'film' && filmDrawerOpen));
   const anyDrawerOpen =
     dockExpanded || paramsOpen || (workspaceMode === 'film' && filmDrawerOpen);
 
@@ -179,6 +181,12 @@ export default function App() {
       cinestill: 0,
       lomo: 0,
       agfa: 0,
+      harman: 0,
+      foma: 0,
+      rollei: 0,
+      konica: 0,
+      ferrania: 0,
+      orwo: 0,
       alt: 0,
     };
     for (const stock of FILM_STOCKS) {
@@ -1112,7 +1120,7 @@ export default function App() {
   const latestCapture = captures[0] ?? null;
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#0D0D0F] text-[#EDEDEA]">
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#08080A] text-[#D8DCE2]">
       <input
         ref={fileInputRef}
         type="file"
@@ -1122,9 +1130,9 @@ export default function App() {
       />
 
       {/* CLEAN ROUNDED LIVE VIEWFINDER */}
-      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D0F] px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
-        {/* Rounded Live Canvas Frame */}
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[24px] bg-[#070709]">
+      <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#08080A] px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
+        {/* Rounded Live Canvas Frame with subtle cool-silver matte ring */}
+        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[24px] bg-[#050507] ring-1 ring-[#D8DCE2]/[0.07]">
           <CameraCanvas
             ref={cameraRef}
             sourceMode={sourceMode}
@@ -1155,14 +1163,14 @@ export default function App() {
               type="button"
               onClick={handleRetryCamera}
               aria-label="重新開啟相機"
-              className="absolute inset-0 m-auto flex h-14 w-14 items-center justify-center rounded-full border border-white/15 bg-[#141418] text-[#EDEDEA] transition-transform active:scale-95 hover:border-white/40 cursor-pointer"
+              className="absolute inset-0 m-auto flex h-14 w-14 items-center justify-center rounded-full border border-[#D8DCE2]/15 bg-[#121216] text-[#ECEFF4] transition-transform active:scale-95 hover:border-[#D8DCE2]/40 cursor-pointer"
             >
-              <RefreshCw className="h-5 w-5" aria-hidden="true" />
+              <RefreshCw className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
             </button>
           )}
 
           {showFlash && (
-            <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-[#EDEDEA]" />
+            <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-[#ECEFF4]" />
           )}
 
           {/* Situational Top Overlay only (no persistent UI inside viewfinder) */}
@@ -1173,18 +1181,18 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleRetryCamera}
-                    className="flex h-8 w-8 items-center justify-center text-[#EDEDEA]/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] transition-opacity hover:opacity-100 cursor-pointer"
+                    className="flex h-8 w-8 items-center justify-center text-[#ECEFF4]/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] transition-opacity hover:opacity-100 cursor-pointer"
                     aria-label="返回鏡頭"
                   >
-                    <Camera className="h-4 w-4" aria-hidden="true" />
+                    <Camera className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
                   </button>
                 )}
               </div>
 
               <div>
                 {isRecording && (
-                  <div className="flex items-center gap-2 font-mono-tabular text-[11px] font-medium tracking-wider text-[#EDEDEA] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#E05252] animate-pulse" />
+                  <div className="flex items-center gap-2 font-mono-tabular text-[11px] font-medium tracking-wider text-[#ECEFF4] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#D94B4B] animate-pulse" />
                     <span>{formatRecordingTimer(recordSeconds)}</span>
                   </div>
                 )}
@@ -1197,7 +1205,7 @@ export default function App() {
           {/* Floating Direct-Drag Zoom Dial (shows only 1× at idle, hides while any drawer is open) */}
           {(sourceMode === 'camera' || workspaceMode === 'film') && (
             <div
-              className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                 anyDrawerOpen
                   ? 'translate-y-3 opacity-0'
                   : 'translate-y-0 opacity-100'
@@ -1231,11 +1239,11 @@ export default function App() {
         </div>
       </main>
 
-      {/* === MATTE GRAPHITE SHUTTER BAR (ONLY LAYER LEFT WHEN COLLAPSED) === */}
-      <footer className="relative z-20 shrink-0 border-t border-white/[0.07] bg-[#101013] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      {/* === MATTE BLACK SWISS DARKROOM SHUTTER BAR (ONLY LAYER LEFT WHEN COLLAPSED) === */}
+      <footer className="relative z-20 shrink-0 border-t border-[#D8DCE2]/[0.08] bg-[#0B0B0E] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {/* Slide-Up Dock Overlay (modes / film canisters / params / film roll drawer) */}
         <div
-          className={`pointer-events-none absolute inset-x-0 bottom-full transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+          className={`pointer-events-none absolute inset-x-0 bottom-full transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
             dockExpanded
               ? 'translate-y-0 opacity-100'
               : 'translate-y-8 opacity-0'
@@ -1243,7 +1251,9 @@ export default function App() {
           aria-hidden={!dockExpanded}
         >
           <div
-            className={`relative border-t border-white/[0.07] bg-[#101013] ${
+            className={`darkroom-dock relative transition-[border-radius,border-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              subDrawerOpen ? 'rounded-t-none darkroom-dock-fused' : 'rounded-t-[20px]'
+            } ${
               dockExpanded ? 'pointer-events-auto' : 'pointer-events-none'
             }`}
           >
@@ -1253,7 +1263,7 @@ export default function App() {
               aria-hidden={!paramsOpen || !dockExpanded}
             >
               <div
-                className={`transform bg-[#141418] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                className={`transform transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
                   paramsOpen && dockExpanded
                     ? 'pointer-events-auto translate-y-0 opacity-100'
                     : 'pointer-events-none translate-y-full opacity-0'
@@ -1316,151 +1326,167 @@ export default function App() {
               />
             )}
 
-            {/* Unified Workspace Switch (藝術 / 底片) + Drawer Handle + Symmetrical Focal Readout */}
-            <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pt-1.5 pb-0.5">
-          <div className="flex items-center gap-3.5 justify-self-start">
-            <button
-              type="button"
-              onClick={() => handleSwitchWorkspace('art')}
-              className={`relative py-1 text-[11px] font-medium tracking-[0.08em] transition-colors cursor-pointer ${
-                workspaceMode === 'art'
-                  ? 'text-[#EDEDEA]'
-                  : 'text-[#666670] hover:text-[#AEAEB8]'
-              }`}
-            >
-              <span>藝術</span>
-              {workspaceMode === 'art' && (
-                <span className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full bg-[#EDEDEA]" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSwitchWorkspace('film')}
-              className={`relative py-1 text-[11px] font-medium tracking-[0.08em] transition-colors cursor-pointer ${
-                workspaceMode === 'film'
-                  ? 'text-[#EDEDEA]'
-                  : 'text-[#666670] hover:text-[#AEAEB8]'
-              }`}
-            >
-              <span>底片</span>
-              {workspaceMode === 'film' && (
-                <span className="absolute right-0 bottom-0 left-0 h-[1.5px] rounded-full bg-[#EDEDEA]" />
-              )}
-            </button>
-          </div>
+            {/* Unified Workspace Switch (藝術 / 底片) + Precision Params Trigger + Symmetrical Focal Readout */}
+            <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center border-b border-[#D8DCE2]/[0.06] px-5 pt-2 pb-1.5">
+              <div className="flex items-center gap-4 justify-self-start">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchWorkspace('art')}
+                  className={`relative py-1 text-[11px] font-medium tracking-[0.1em] transition-colors cursor-pointer ${
+                    workspaceMode === 'art'
+                      ? 'text-[#ECEFF4]'
+                      : 'text-[#6C7380] hover:text-[#B8BFC9]'
+                  }`}
+                >
+                  <span>藝術</span>
+                  {workspaceMode === 'art' && (
+                    <span className="absolute right-0 bottom-0 left-0 h-[1.5px] bg-[#ECEFF4]" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchWorkspace('film')}
+                  className={`relative py-1 text-[11px] font-medium tracking-[0.1em] transition-colors cursor-pointer ${
+                    workspaceMode === 'film'
+                      ? 'text-[#ECEFF4]'
+                      : 'text-[#6C7380] hover:text-[#B8BFC9]'
+                  }`}
+                >
+                  <span>底片</span>
+                  {workspaceMode === 'film' && (
+                    <span className="absolute right-0 bottom-0 left-0 h-[1.5px] bg-[#ECEFF4]" />
+                  )}
+                </button>
+              </div>
 
-          <button
-            type="button"
-            onClick={handleToggleParamsDrawer}
-            aria-label={workspaceMode === 'film' ? '底片參數' : `${activeModeLabel}參數`}
-            aria-expanded={paramsOpen}
-            className="flex h-8 w-12 items-center justify-center justify-self-center text-[#DCDCD8]/85 transition-colors hover:text-[#EDEDEA] active:scale-95 cursor-pointer"
-          >
-            {paramsOpen ? (
-              <ChevronDown className="h-4 w-4 transition-transform duration-200" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={handleToggleParamsDrawer}
+                aria-label={workspaceMode === 'film' ? '底片參數' : `${activeModeLabel}參數`}
+                aria-expanded={paramsOpen}
+                className={`flex h-8 w-12 items-center justify-center justify-self-center transition-colors active:scale-95 cursor-pointer ${
+                  paramsOpen ? 'text-[#ECEFF4]' : 'text-[#8F96A3] hover:text-[#ECEFF4]'
+                }`}
+              >
+                {paramsOpen ? (
+                  <ChevronDown className="h-4 w-4 transition-transform duration-200" strokeWidth={1.5} aria-hidden="true" />
+                ) : (
+                  <SlidersHorizontal className="h-3.5 w-3.5 transition-transform duration-200" strokeWidth={1.5} aria-hidden="true" />
+                )}
+              </button>
+
+              {workspaceMode === 'film' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setParamsOpen(false);
+                    setActiveFilmBrand(activeFilmStock.brand);
+                    setFilmDrawerOpen((prev) => !prev);
+                  }}
+                  aria-label="展開底片膠捲"
+                  aria-expanded={filmDrawerOpen}
+                  className="justify-self-end whitespace-nowrap font-mono-tabular text-[10px] tracking-[0.04em] text-[#8F96A3] transition-colors hover:text-[#ECEFF4] cursor-pointer"
+                >
+                  {activeFilmStock.shortLabel} · {filmSettings.focalLength}mm
+                </button>
+              ) : (
+                <div className="justify-self-end font-mono-tabular text-[10px] tracking-[0.04em] text-[#6C7380]">
+                  {activeModeLabel}
+                </div>
+              )}
+            </div>
+
+            {/* Scrollable Mode / Film Brand Rail */}
+            {workspaceMode === 'art' ? (
+              <div
+                role="tablist"
+                aria-label="藝術濾鏡模式"
+                className="no-scrollbar darkroom-rail-fade overflow-x-auto px-3 py-1.5"
+              >
+                <div className="mx-auto flex w-max min-w-full items-center justify-center gap-0.5">
+                  {ENGINE_MODES.map((mode) => {
+                    const active = filterSettings.mode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => handleSwitchMode(mode.id)}
+                        className={`relative flex min-h-[36px] min-w-[50px] shrink-0 items-center justify-center px-2.5 text-[11.5px] tracking-[0.06em] transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'font-medium text-[#ECEFF4]'
+                            : 'font-normal text-[#6C7380] hover:text-[#C8CFD9]'
+                        }`}
+                      >
+                        <span>{mode.label}</span>
+                        {active && (
+                          <span className="absolute bottom-1 left-1/2 h-[1.5px] w-3.5 -translate-x-1/2 bg-[#ECEFF4]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             ) : (
-              <SlidersHorizontal className="h-3.5 w-3.5 transition-transform duration-200" aria-hidden="true" />
+              <div
+                role="tablist"
+                aria-label="底片膠捲廠牌"
+                className="no-scrollbar darkroom-rail-fade relative overflow-x-auto overscroll-x-contain px-3 pt-2.5 pb-1.5"
+                style={{
+                  background:
+                    'linear-gradient(180deg, rgba(6,6,9,0.18) 0%, rgba(5,5,7,0.55) 72%, rgba(236,239,244,0.035) 100%)',
+                }}
+              >
+                <div className="mx-auto flex w-max min-w-full items-end justify-center gap-2">
+                  {FILM_BRANDS.map((brand) => {
+                    const isOpenBrand = filmDrawerOpen && activeFilmBrand === brand.id;
+                    const isLoadedBrand = activeFilmStock.brand === brand.id;
+                    const highlighted = isOpenBrand || (!filmDrawerOpen && isLoadedBrand);
+                    return (
+                      <button
+                        key={brand.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={highlighted}
+                        aria-expanded={isOpenBrand}
+                        aria-label={`${brand.label} 膠捲（${filmBrandCounts[brand.id]} 卷）`}
+                        onClick={() => handleSelectFilmBrand(brand.id)}
+                        className={`group relative flex min-h-[74px] shrink-0 flex-col items-center justify-end pb-1 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ECEFF4] rounded-[4px] cursor-pointer ${
+                          isOpenBrand
+                            ? '-translate-y-[6px]'
+                            : highlighted
+                              ? '-translate-y-[3px]'
+                              : 'translate-y-0'
+                        }`}
+                      >
+                        <VerticalFilmCanister
+                          brand={brand.id}
+                          size="shelf"
+                          count={filmBrandCounts[brand.id]}
+                          active={highlighted}
+                          open={isOpenBrand}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`mt-[4px] h-[1.5px] transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                            isOpenBrand
+                              ? 'w-6 bg-[#ECEFF4] opacity-100'
+                              : highlighted
+                                ? 'w-4 bg-[#D8DCE2]/70 opacity-100'
+                                : 'w-2 bg-[#D8DCE2]/25 opacity-0 group-hover:opacity-60'
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
-          </button>
-
-          {workspaceMode === 'film' ? (
-            <button
-              type="button"
-              onClick={() => {
-                setParamsOpen(false);
-                setActiveFilmBrand(activeFilmStock.brand);
-                setFilmDrawerOpen((prev) => !prev);
-              }}
-              aria-label="展開底片膠捲"
-              aria-expanded={filmDrawerOpen}
-              className="justify-self-end whitespace-nowrap font-mono-tabular text-[10px] tracking-wide text-[#9A9AA4] transition-colors hover:text-[#EDEDEA] cursor-pointer"
-            >
-              {activeFilmStock.shortLabel} · {filmSettings.focalLength}mm
-            </button>
-          ) : (
-            <div className="justify-self-end font-mono-tabular text-[10px] tracking-wide text-[#767680]">
-              {activeModeLabel}
-            </div>
-          )}
-        </div>
-
-        {/* Scrollable Mode / Film Stock Rail */}
-        {workspaceMode === 'art' ? (
-          <div
-            role="tablist"
-            aria-label="藝術濾鏡模式"
-            className="no-scrollbar overflow-x-auto border-b border-white/[0.05] px-3 pb-1.5"
-          >
-            <div className="mx-auto flex w-max min-w-full items-center justify-center gap-0.5">
-              {ENGINE_MODES.map((mode) => {
-                const active = filterSettings.mode === mode.id;
-                return (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleSwitchMode(mode.id)}
-                    className={`relative flex min-h-[36px] min-w-[50px] shrink-0 items-center justify-center px-2.5 text-[12px] tracking-[0.04em] transition-colors whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'font-medium text-[#EDEDEA]'
-                        : 'font-normal text-[#7E7E88] hover:text-[#C8C8CE]'
-                    }`}
-                  >
-                    <span>{mode.label}</span>
-                    {active && (
-                      <span className="absolute bottom-1 left-1/2 h-[1.5px] w-3.5 -translate-x-1/2 rounded-full bg-[#EDEDEA]" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          <div
-            role="tablist"
-            aria-label="底片膠捲廠牌"
-            className="no-scrollbar overflow-x-auto overscroll-x-contain border-b border-white/[0.05] px-3 pt-2 pb-1.5"
-          >
-            <div className="mx-auto flex w-max min-w-full items-end justify-center gap-2.5">
-              {FILM_BRANDS.map((brand) => {
-                const isOpenBrand = filmDrawerOpen && activeFilmBrand === brand.id;
-                const isLoadedBrand = activeFilmStock.brand === brand.id;
-                const highlighted = isOpenBrand || (!filmDrawerOpen && isLoadedBrand);
-                return (
-                  <button
-                    key={brand.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={highlighted}
-                    aria-expanded={isOpenBrand}
-                    aria-label={`${brand.label} 膠捲（${filmBrandCounts[brand.id]} 卷）`}
-                    onClick={() => handleSelectFilmBrand(brand.id)}
-                    className={`group flex min-h-[62px] shrink-0 items-end justify-center pb-0.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#EDEDEA] rounded-[4px] cursor-pointer ${
-                      isOpenBrand
-                        ? '-translate-y-[4px]'
-                        : highlighted
-                          ? '-translate-y-[2px]'
-                          : 'translate-y-0'
-                    }`}
-                  >
-                    <VerticalFilmCanister
-                      brand={brand.id}
-                      size="shelf"
-                      count={filmBrandCounts[brand.id]}
-                      active={highlighted}
-                      open={isOpenBrand}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
           </div>
         </div>
 
-        {/* Minimal grab / toggle handle above shutter row (tap or swipe up/down) */}
+        {/* Minimal Swiss grab / toggle handle above shutter row (tap or swipe up/down) */}
         <button
           type="button"
           onPointerDown={handleDockHandlePointerDown}
@@ -1469,33 +1495,35 @@ export default function App() {
           onPointerCancel={handleDockHandlePointerUp}
           aria-label={dockExpanded ? '收合工具列' : '展開濾鏡與底片抽屜'}
           aria-expanded={dockExpanded}
-          className="relative z-10 flex h-5 w-full touch-none items-center justify-center bg-[#101013] cursor-pointer"
+          className="group relative z-10 flex h-6 w-full touch-none items-center justify-center bg-[#0B0B0E] cursor-pointer"
         >
           <span
-            className={`h-[3px] w-9 rounded-full transition-colors duration-150 ${
-              dockExpanded ? 'bg-white/30' : 'bg-white/20 hover:bg-white/40'
+            className={`h-[3px] rounded-full transition-all duration-200 shadow-[inset_0_1px_1px_rgba(0,0,0,0.65)] ${
+              dockExpanded
+                ? 'w-10 bg-[#D8DCE2]/35 group-hover:bg-[#ECEFF4]/55'
+                : 'w-8 bg-[#D8DCE2]/22 group-hover:w-10 group-hover:bg-[#ECEFF4]/45'
             }`}
           />
         </button>
 
         {/* Primary Sculpted Shutter Row (ONLY persistent bottom bar when collapsed) */}
-        <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pt-1 pb-1">
-          {/* Left: Preview thumbnail + subtle recessed import (+) button */}
+        <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pt-1 pb-1.5">
+          {/* Left: Latest capture thumbnail + architectural Swiss import well */}
           <div className="flex items-center gap-2.5 justify-self-start">
             {latestCapture && (
               <button
                 type="button"
                 onClick={() => setSelectedCapture(latestCapture)}
                 aria-label="檢視已拍攝作品"
-                className="relative h-11 w-11 shrink-0 overflow-hidden rounded-[10px] bg-white/[0.06] ring-1 ring-white/15 transition-transform active:scale-95 cursor-pointer"
+                className="darkroom-btn relative h-11 w-11 shrink-0 overflow-hidden rounded-[10px] p-[2px] transition-all active:scale-95 cursor-pointer"
               >
                 <img
                   src={latestCapture.thumbUrl}
                   alt="最新作品"
-                  className="h-full w-full object-cover"
+                  className="h-full w-full rounded-[7px] object-cover"
                 />
                 {captures.length > 1 && (
-                  <span className="absolute right-0.5 bottom-0.5 rounded-[3px] bg-black/75 px-1 font-mono-tabular text-[9px] font-medium text-[#EDEDEA]">
+                  <span className="absolute right-1 bottom-0.5 font-mono-tabular text-[9px] font-medium text-[#ECEFF4] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
                     {captures.length}
                   </span>
                 )}
@@ -1505,13 +1533,13 @@ export default function App() {
               type="button"
               onClick={() => fileInputRef.current?.click()}
               aria-label="匯入照片或影片"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-white/[0.06] text-[#DCDCD8] transition-all hover:bg-white/[0.11] active:scale-95 cursor-pointer"
+              className="darkroom-btn flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] text-[#C8CFD9] transition-all hover:text-[#ECEFF4] active:scale-95 cursor-pointer"
             >
-              <ImagePlus className="h-[19px] w-[19px]" strokeWidth={1.6} />
+              <ImagePlus className="h-[18px] w-[18px]" strokeWidth={1.4} />
             </button>
           </div>
 
-          {/* Center: Precision mechanical bone-white shutter / Hold 2s vermilion video lock */}
+          {/* Center: Precision concentric cool-silver shutter / Hold 2s safelight video lock */}
           <div className="relative flex h-[76px] w-[76px] items-center justify-center justify-self-center">
             {isHolding && !isRecording && (
               <svg
@@ -1522,12 +1550,12 @@ export default function App() {
                 <circle
                   cx="38"
                   cy="38"
-                  r="35"
+                  r="33"
                   fill="none"
-                  stroke="#E05252"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeDasharray="219.911"
+                  stroke="#D94B4B"
+                  strokeWidth="1.8"
+                  strokeLinecap="square"
+                  strokeDasharray="207.345"
                   className="animate-hold-ring"
                 />
               </svg>
@@ -1540,29 +1568,31 @@ export default function App() {
               onContextMenu={(e) => e.preventDefault()}
               disabled={isCapturing}
               aria-label="快門"
-              className={`flex h-[64px] w-[64px] select-none touch-none items-center justify-center rounded-full border-[1.5px] p-[5px] transition-transform active:scale-95 cursor-pointer ${
+              className={`relative flex h-[68px] w-[68px] select-none touch-none items-center justify-center rounded-full border bg-[#08080A] p-[7px] transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.94] cursor-pointer ${
                 isRecording
-                  ? 'scale-105 border-[#E05252]'
-                  : 'border-[#EDEDEA]/80'
+                  ? 'border-[#D94B4B]'
+                  : 'border-[#D8DCE2]/55 hover:border-[#ECEFF4]/80'
               }`}
             >
               <span
-                className={`h-full w-full rounded-full transition-colors duration-150 ${
-                  isRecording ? 'bg-[#E05252]' : 'bg-[#EDEDEA]'
+                className={`h-full w-full transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                  isRecording
+                    ? 'scale-[0.54] rounded-[6px] bg-[#D94B4B]'
+                    : 'rounded-full bg-[#ECEFF4]'
                 }`}
               />
             </button>
           </div>
 
-          {/* Right: Symmetrical camera switch */}
+          {/* Right: Symmetrical architectural camera switch well */}
           <button
             type="button"
             disabled={isRecording}
             onClick={handleFlipCamera}
             aria-label="切換前後鏡頭"
-            className="flex h-11 w-11 items-center justify-center justify-self-end rounded-[10px] bg-white/[0.06] text-[#DCDCD8] transition-all hover:bg-white/[0.11] active:scale-95 cursor-pointer disabled:opacity-45"
+            className="darkroom-btn flex h-11 w-11 items-center justify-center justify-self-end rounded-[10px] text-[#C8CFD9] transition-all hover:text-[#ECEFF4] active:scale-95 cursor-pointer disabled:opacity-45"
           >
-            <SwitchCamera className="h-[19px] w-[19px]" strokeWidth={1.6} aria-hidden="true" />
+            <SwitchCamera className="h-[18px] w-[18px]" strokeWidth={1.4} aria-hidden="true" />
           </button>
         </div>
       </footer>

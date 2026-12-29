@@ -194,32 +194,41 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
 
   return (
     <div
-      className={`relative flex h-[126px] w-full max-w-[400px] touch-none select-none flex-col items-center justify-end cursor-ew-resize ${
-        hidden ? 'pointer-events-none' : 'pointer-events-auto'
-      }`}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      onWheel={handleWheel}
-      onClick={stopProp}
-      aria-label="變焦轉盤"
+      className="pointer-events-none relative flex h-[126px] w-full select-none flex-col items-center justify-end"
     >
-      {/* Subtle bottom fade only while scale is active so white ticks remain crisp on bright scenes */}
+      {/* Seamless full-width darkroom gradient scrim (no left/right/top box edges) */}
       <div
-        className={`pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent transition-opacity duration-200 ${
+        className={`pointer-events-none absolute inset-x-0 bottom-0 h-[168px] transition-opacity duration-200 ${
           showScale ? 'opacity-100' : 'opacity-0'
         }`}
+        style={{
+          background:
+            'linear-gradient(to top, rgba(5,5,7,0.62) 0%, rgba(5,5,7,0.34) 36%, rgba(5,5,7,0.10) 70%, rgba(5,5,7,0) 100%)',
+        }}
+        aria-hidden="true"
       />
 
-      {/* Rotating Scale Wheel (fixed center needle; ONLY ticks & labels rotate — no outer arc line) */}
-      <svg
-        viewBox="0 0 360 132"
-        className={`pointer-events-none absolute inset-x-0 bottom-0 h-[132px] w-full overflow-hidden transition-all duration-200 ${
-          showScale
-            ? 'translate-y-0 opacity-100'
-            : 'translate-y-1.5 opacity-0'
+      {/* Interactive lens barrel touch zone constrained to comfortable thumb reach */}
+      <div
+        className={`relative flex h-full w-full max-w-[400px] touch-none flex-col items-center justify-end cursor-ew-resize ${
+          hidden ? 'pointer-events-none' : 'pointer-events-auto'
         }`}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onWheel={handleWheel}
+        onClick={stopProp}
+        aria-label="變焦轉盤"
+      >
+        {/* Rotating Scale Wheel (fixed center needle; ONLY ticks & labels rotate — no outer arc line) */}
+        <svg
+          viewBox="0 0 360 132"
+          className={`pointer-events-none absolute inset-x-0 bottom-0 h-[132px] w-full overflow-hidden transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            showScale
+              ? 'translate-y-0 opacity-100'
+              : 'translate-y-1.5 opacity-0'
+          }`}
         aria-hidden={!showScale}
       >
         <defs>
@@ -249,13 +258,13 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
                   y2={tickTop + len}
                   stroke={
                     t.isMajor
-                      ? 'rgba(237,237,234,0.92)'
+                      ? 'rgba(236,239,244,0.92)'
                       : t.isMid
-                        ? 'rgba(237,237,234,0.52)'
-                        : 'rgba(237,237,234,0.26)'
+                        ? 'rgba(216,220,226,0.52)'
+                        : 'rgba(216,220,226,0.24)'
                   }
-                  strokeWidth={t.isMajor ? 1.6 : 1}
-                  strokeLinecap="round"
+                  strokeWidth={t.isMajor ? 1.5 : 1}
+                  strokeLinecap="square"
                   transform={`rotate(${t.angle} ${cx} ${cy})`}
                 />
               );
@@ -271,11 +280,11 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
                   x={cx}
                   y={cy - radius + 31}
                   textAnchor="middle"
-                  fill={isClose ? '#EDEDEA' : 'rgba(237,237,234,0.55)'}
+                  fill={isClose ? '#ECEFF4' : 'rgba(216,220,226,0.52)'}
                   fontSize={isClose ? '12' : '10.5'}
                   fontWeight={isClose ? '600' : '400'}
                   fontFamily="'JetBrains Mono', monospace"
-                  style={{filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.8))'}}
+                  style={{filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.85))'}}
                   transform={`rotate(${ang} ${cx} ${cy})`}
                 >
                   {formatZoomLabel(val)}
@@ -286,71 +295,79 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
         </g>
 
         {/* Fixed center index mark (NEVER moves) — clean hairline + minimal inverted pointer */}
-        <g style={{filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.85))'}}>
+        <g style={{filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.9))'}}>
           <polygon
             points={`${cx - 3},${cy - radius - 11} ${cx + 3},${cy - radius - 11} ${cx},${cy - radius - 6.5}`}
-            fill="#EDEDEA"
+            fill="#ECEFF4"
           />
           <line
             x1={cx}
             y1={cy - radius - 4}
             x2={cx}
             y2={cy - radius + 16}
-            stroke="#EDEDEA"
-            strokeWidth="1.6"
-            strokeLinecap="round"
+            stroke="#ECEFF4"
+            strokeWidth="1.5"
+            strokeLinecap="square"
           />
         </g>
       </svg>
 
-      {/* Subtle borderless physical lens quick-switch labels (only shown if multiple lenses detected & while adjusting) */}
-      {lenses.length > 1 && (
-        <div
-          className={`absolute top-1 z-10 flex items-center gap-4 transition-opacity duration-200 ${
-            showScale ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
-          }`}
-        >
-          {lenses.map((lens) => {
-            const active = lens.deviceId === activeDeviceId;
-            return (
-              <button
-                key={lens.deviceId}
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectLens(lens.deviceId);
-                  setShowScale(true);
-                  scheduleHide(950);
-                }}
-                className={`font-mono-tabular text-[11px] font-medium tracking-tight drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] transition-colors cursor-pointer ${
-                  active ? 'text-[#EDEDEA] underline underline-offset-4' : 'text-[#EDEDEA]/50 hover:text-[#EDEDEA]'
-                }`}
-                aria-label={`切換鏡頭 ${lens.label}`}
-              >
-                {lens.shortLabel}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Always-visible minimal center zoom readout (only "1×" shown at idle, zero box/button chrome) */}
+      {/* Borderless physical lens quick-switch labels OR single center zoom readout */}
       <div className="pointer-events-none z-10 mb-2 flex flex-col items-center leading-none">
-        <span
-          className={`font-mono-tabular font-medium tracking-tight text-[#EDEDEA] drop-shadow-[0_1px_5px_rgba(0,0,0,0.9)] transition-all duration-150 ${
-            isDragging || showScale ? 'text-[17px]' : 'text-[14px] opacity-85'
-          }`}
-        >
-          {formatZoomLabel(zoom)}
-        </span>
-        <span
-          className={`mt-0.5 font-mono-tabular text-[10px] text-[#EDEDEA]/65 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] transition-opacity duration-200 ${
-            showScale ? 'opacity-100' : 'opacity-0'
-          }`}
-        >
-          {eqMm}mm
-        </span>
+        {lenses.length > 1 && !showScale ? (
+          <div className="pointer-events-auto flex items-center gap-4">
+            {lenses.map((lens) => {
+              const closestLens = lenses.reduce((best, cur) =>
+                Math.abs(cur.approxMultiplier - zoom) <
+                Math.abs(best.approxMultiplier - zoom)
+                  ? cur
+                  : best
+              );
+              const active =
+                lens.deviceId === closestLens.deviceId ||
+                (!closestLens.autoSwitchable && lens.deviceId === activeDeviceId);
+              return (
+                <button
+                  key={lens.deviceId}
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectLens(lens.deviceId);
+                    setShowScale(true);
+                    scheduleHide(950);
+                  }}
+                  className={`font-mono-tabular tracking-tight drop-shadow-[0_1px_5px_rgba(0,0,0,0.95)] transition-all duration-150 cursor-pointer ${
+                    active
+                      ? 'text-[14px] font-semibold text-[#ECEFF4] underline decoration-[#ECEFF4]/90 decoration-[1.5px] underline-offset-4'
+                      : 'text-[12px] font-normal text-[#D8DCE2]/55 hover:text-[#ECEFF4]'
+                  }`}
+                  aria-label={`切換鏡頭 ${lens.label}`}
+                >
+                  {lens.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <>
+            <span
+              className={`font-mono-tabular font-medium tracking-tight text-[#ECEFF4] drop-shadow-[0_1px_5px_rgba(0,0,0,0.95)] transition-all duration-150 ${
+                isDragging || showScale ? 'text-[17px]' : 'text-[14px] opacity-85'
+              }`}
+            >
+              {formatZoomLabel(zoom)}
+            </span>
+            <span
+              className={`mt-0.5 font-mono-tabular text-[10px] text-[#D8DCE2]/65 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] transition-opacity duration-200 ${
+                showScale ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
+              {eqMm}mm
+            </span>
+          </>
+        )}
+      </div>
       </div>
     </div>
   );

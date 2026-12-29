@@ -19,8 +19,8 @@ export default defineConfig(() => {
           short_name: 'TAU-ASCII',
           description:
             'Real-time WebGL2 ASCII camera studio inspired by Marathon graphic realism with Sobel directional edges, neon-industrial palettes, poster frames, and video export.',
-          theme_color: '#0A0A0C',
-          background_color: '#0A0A0C',
+          theme_color: '#08080A',
+          background_color: '#08080A',
           display: 'standalone',
           orientation: 'portrait',
           start_url: '/',
@@ -47,7 +47,8 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/__native_cam\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

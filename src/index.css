@@ -6,26 +6,31 @@
   --font-sans: "DM Sans", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-canvas: #0D0D0F;
-  --color-surface: #141418;
-  --color-surface-elevated: #1B1B20;
-  --color-line: rgba(255, 255, 255, 0.08);
-  --color-ink: #EDEDEA;
-  --color-ink-muted: #8E8E98;
+  --color-canvas: #08080A;
+  --color-deck: #0C0C0F;
+  --color-surface: #121216;
+  --color-surface-elevated: #18191E;
+  --color-line: rgba(216, 220, 226, 0.08);
+  --color-line-strong: rgba(216, 220, 226, 0.16);
+  --color-ink: #D8DCE2;
+  --color-ink-peak: #ECEFF4;
+  --color-ink-muted: #8F96A3;
+  --color-ink-dim: #545A66;
+  --color-safelight: #D94B4B;
 }
 
 :root {
   color-scheme: dark;
-  --accent: #EDEDEA;
-  --accent-ink: #0D0D0F;
+  --accent: #D8DCE2;
+  --accent-ink: #08080A;
 }
 
 html,
 body,
 #root {
   height: 100%;
-  background-color: #0D0D0F;
-  color: #EDEDEA;
+  background-color: #08080A;
+  color: #D8DCE2;
   font-family: var(--font-sans);
   overflow-x: hidden;
   -webkit-tap-highlight-color: transparent;
@@ -40,12 +45,14 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Precision architectural linear fader — zero shadow/blur cost, generous touch zone */
+/* Precision Swiss darkroom linear fader — machined cool-silver blade thumb with engraved notch */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
+  position: relative;
+  z-index: 2;
   width: 100%;
-  height: 30px;
+  height: 28px;
   background: transparent;
   cursor: pointer;
 }
@@ -56,53 +63,86 @@ input[type="range"].studio-slider:focus {
 
 input[type="range"].studio-slider::-webkit-slider-runnable-track {
   height: 1.5px;
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 1px;
+  background: transparent;
+  border-radius: 0;
 }
 
 input[type="range"].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 10px;
+  width: 9px;
   height: 18px;
   margin-top: -8.25px;
-  background: #EDEDEA;
-  border: 1.5px solid #141418;
-  border-radius: 2px;
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: linear-gradient(
+    90deg,
+    #BFC6D1 0%,
+    #ECEFF4 36%,
+    #14151A 45%,
+    #14151A 55%,
+    #ECEFF4 64%,
+    #B4BBC6 100%
+  );
+  border: 1px solid #08080A;
+  border-radius: 1.5px;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 input[type="range"].studio-slider:active::-webkit-slider-thumb {
-  transform: scale(1.18);
-  background: #FFFFFF;
+  transform: scale(1.16);
+  background: linear-gradient(
+    90deg,
+    #D8DCE2 0%,
+    #FFFFFF 38%,
+    #0C0C0F 46%,
+    #0C0C0F 54%,
+    #FFFFFF 62%,
+    #CBD2DC 100%
+  );
 }
 
 input[type="range"].studio-slider:focus-visible::-webkit-slider-thumb {
-  outline: 1.5px solid #EDEDEA;
+  outline: 1.5px solid #ECEFF4;
   outline-offset: 2px;
 }
 
 input[type="range"].studio-slider::-moz-range-track {
   height: 1.5px;
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 1px;
+  background: transparent;
+  border-radius: 0;
 }
 
 input[type="range"].studio-slider::-moz-range-thumb {
-  width: 10px;
+  width: 9px;
   height: 18px;
-  background: #EDEDEA;
-  border: 1.5px solid #141418;
-  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    #BFC6D1 0%,
+    #ECEFF4 36%,
+    #14151A 45%,
+    #14151A 55%,
+    #ECEFF4 64%,
+    #B4BBC6 100%
+  );
+  border: 1px solid #08080A;
+  border-radius: 1.5px;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Native flat color swatch appearance */
+/* Fallback track styling when slider is used bare (without PrecisionSlider wrapper) */
+input[type="range"].studio-slider-bare::-webkit-slider-runnable-track {
+  background: rgba(216, 220, 226, 0.14);
+}
+input[type="range"].studio-slider-bare::-moz-range-track {
+  background: rgba(216, 220, 226, 0.14);
+}
+
+/* Flat machined color swatch */
 input[type="color"].studio-swatch {
   -webkit-appearance: none;
   appearance: none;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 4px;
+  border: 1px solid rgba(216, 220, 226, 0.18);
+  border-radius: 3px;
   background: transparent;
   overflow: hidden;
   cursor: pointer;
@@ -125,20 +165,105 @@ input[type="color"].studio-swatch::-webkit-color-swatch {
   scrollbar-width: none;
 }
 
-/* Lightweight compositor-only shutter flash */
+/* Swiss Minimal Darkroom tactile surface system (zero backdrop-blur, anodized matte layers) */
+.darkroom-drawer {
+  background: linear-gradient(180deg, #1A1C22 0%, #131419 22%, #0F1014 100%);
+  border-top: 1px solid rgba(236, 239, 244, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(236, 239, 244, 0.11),
+    0 -18px 42px -12px rgba(0, 0, 0, 0.82);
+}
+
+.darkroom-dock {
+  background: linear-gradient(180deg, #14151B 0%, #0D0E12 58%, #0A0A0D 100%);
+  border-top: 1px solid rgba(236, 239, 244, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(236, 239, 244, 0.09),
+    0 -14px 36px -12px rgba(0, 0, 0, 0.78);
+}
+
+.darkroom-dock-fused {
+  border-top-color: rgba(216, 220, 226, 0.07);
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+
+.darkroom-well {
+  background: #09090C;
+  border: 1px solid rgba(216, 220, 226, 0.08);
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.72),
+    0 1px 0 rgba(236, 239, 244, 0.04);
+}
+
+.darkroom-btn {
+  background: linear-gradient(180deg, #1F2129 0%, #16171D 100%);
+  border: 1px solid rgba(216, 220, 226, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(236, 239, 244, 0.09),
+    0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.darkroom-btn:hover {
+  border-color: rgba(236, 239, 244, 0.28);
+  background: linear-gradient(180deg, #262933 0%, #1B1D24 100%);
+}
+
+.darkroom-key-active {
+  background: linear-gradient(180deg, #F0F3F8 0%, #CFD5DE 100%);
+  color: #08080A;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.darkroom-rail-fade {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    black 16px,
+    black calc(100% - 16px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    black 16px,
+    black calc(100% - 16px),
+    transparent 100%
+  );
+}
+
+/* Tactile focus reticle snap-in */
+@keyframes focus-reticle-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.24);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.animate-focus-reticle {
+  animation: focus-reticle-in 170ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Lightweight compositor-only cool-silver shutter flash */
 @keyframes shutter-flash {
-  0% { opacity: 0.72; }
+  0% { opacity: 0.68; }
   100% { opacity: 0; }
 }
 
 .animate-shutter-flash {
-  animation: shutter-flash 170ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: shutter-flash 170ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Hold-to-lock recording progress ring */
+/* Hold-to-lock recording progress ring (outer r=33 -> 2*pi*33 = 207.345) */
 @keyframes hold-progress-ring {
   from {
-    stroke-dashoffset: 219.911;
+    stroke-dashoffset: 207.345;
   }
   to {
     stroke-dashoffset: 0;
@@ -149,11 +274,11 @@ input[type="color"].studio-swatch::-webkit-color-swatch {
   animation: hold-progress-ring 2000ms linear forwards;
 }
 
-/* Tactile 35mm film strip pulled horizontally from cassette */
+/* Tactile 35mm film strip pulled horizontally from canister */
 @keyframes film-strip-pull {
   0% {
     opacity: 0;
-    transform: translate3d(-18%, 0, 0);
+    transform: translate3d(-16%, 0, 0);
   }
   100% {
     opacity: 1;
@@ -162,13 +287,14 @@ input[type="color"].studio-swatch::-webkit-color-swatch {
 }
 
 .animate-film-strip-pull {
-  animation: film-strip-pull 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: film-strip-pull 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-shutter-flash,
   .animate-hold-ring,
-  .animate-film-strip-pull {
+  .animate-film-strip-pull,
+  .animate-focus-reticle {
     animation: none !important;
   }
 }
