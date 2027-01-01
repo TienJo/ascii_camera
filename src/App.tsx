@@ -91,6 +91,8 @@ export default function App() {
   const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
   const manualLensLockRef = useRef(false);
   const autoLensTimerRef = useRef<number | null>(null);
+  const lastLensSwitchTsRef = useRef<number>(0);
+  const [isZoomDragging, setIsZoomDragging] = useState(false);
 
   const [filterSettings, setFilterSettings] = useState<FilterSettings>(() =>
     cloneFilterSettings(DEFAULT_FILTER_SETTINGS)
@@ -872,14 +874,19 @@ export default function App() {
   }, [zoomCaps.hasHwZoom, zoomCaps.max, zoomCaps.opticalStops, autoSwitchableLenses]);
 
   // Auto-switch physical rear lenses (ultra-wide / main / telephoto) when zooming
-  // across optical lens thresholds so the preview stays sharp instead of pure digital crop.
+  // across optical lens thresholds, deferred until finger lifts to eliminate mid-drag freezes.
   useEffect(() => {
     if (
       sourceMode !== 'camera' ||
       isRecording ||
+      isZoomDragging ||
       manualLensLockRef.current ||
       autoSwitchableLenses.length < 2
     ) {
+      if (autoLensTimerRef.current !== null) {
+        window.clearTimeout(autoLensTimerRef.current);
+        autoLensTimerRef.current = null;
+      }
       return;
     }
 
@@ -889,6 +896,10 @@ export default function App() {
 
     autoLensTimerRef.current = window.setTimeout(() => {
       autoLensTimerRef.current = null;
+      const now = performance.now();
+      if (now - lastLensSwitchTsRef.current < 650) {
+        return;
+      }
       // If current logical camera already spans wide/tele hardware zoom natively,
       // let Android Camera2 HAL switch physical sensors smoothly with zero restart.
       const hwMinAbs = zoomCaps.min * activeLensMultiplier;
@@ -914,7 +925,6 @@ export default function App() {
 
       let best = mainLens;
 
-      // Switch to ultra-wide when zooming below its upper crossover (e.g. 0.5× → <0.73×, 0.6× → <0.87×)
       if (wideLenses.length > 0) {
         const widestMatch = wideLenses
           .filter((l) => zoom < Math.min(0.92, l.approxMultiplier * 1.45))
@@ -924,7 +934,6 @@ export default function App() {
         }
       }
 
-      // Switch to telephoto when reaching ~90% of its native magnification (e.g. 2× → ≥1.8×, 3× → ≥2.7×)
       if (teleLenses.length > 0) {
         for (const lens of teleLenses) {
           if (zoom >= lens.approxMultiplier * 0.9) {
@@ -934,9 +943,10 @@ export default function App() {
       }
 
       if (best && best.deviceId !== activeDeviceId) {
+        lastLensSwitchTsRef.current = now;
         setSelectedDeviceId(best.deviceId);
       }
-    }, 220);
+    }, 320);
 
     return () => {
       if (autoLensTimerRef.current !== null) {
@@ -947,6 +957,7 @@ export default function App() {
   }, [
     sourceMode,
     isRecording,
+    isZoomDragging,
     zoom,
     autoSwitchableLenses,
     activeDeviceId,
@@ -970,6 +981,11 @@ export default function App() {
 
   const handleSelectLens = useCallback(
     (deviceId: string) => {
+      if (autoLensTimerRef.current !== null) {
+        window.clearTimeout(autoLensTimerRef.current);
+        autoLensTimerRef.current = null;
+      }
+      lastLensSwitchTsRef.current = performance.now();
       const target = lenses.find((l) => l.deviceId === deviceId);
       manualLensLockRef.current = !target?.autoSwitchable;
       setSelectedDeviceId(deviceId);
@@ -1333,6 +1349,7 @@ export default function App() {
                 hidden={anyDrawerOpen}
                 onChangeZoom={handleChangeZoom}
                 onSelectLens={handleSelectLens}
+                onDraggingChange={setIsZoomDragging}
               />
             </div>
           )}

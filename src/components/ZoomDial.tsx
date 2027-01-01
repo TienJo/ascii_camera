@@ -10,6 +10,7 @@ interface ZoomDialProps {
   hidden?: boolean;
   onChangeZoom: (nextZoom: number) => void;
   onSelectLens: (deviceId: string) => void;
+  onDraggingChange?: (dragging: boolean) => void;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -50,12 +51,19 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
   hidden = false,
   onChangeZoom,
   onSelectLens,
+  onDraggingChange,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [showScale, setShowScale] = useState(false);
   const dragStartRef = useRef<{x: number; startNorm: number} | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef<number>(0);
+  const pendingZoomRef = useRef<number | null>(null);
+  const zoomRafRef = useRef<number | null>(null);
+  const onChangeZoomRef = useRef(onChangeZoom);
+  const onDraggingChangeRef = useRef(onDraggingChange);
+  onChangeZoomRef.current = onChangeZoom;
+  onDraggingChangeRef.current = onDraggingChange;
 
   const safeMin = Math.min(minZoom, zoom);
   const safeMax = Math.max(maxZoom, Math.max(4, zoom));
@@ -85,11 +93,41 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
     }, delayMs);
   }, []);
 
+  const flushPendingZoom = useCallback(() => {
+    if (zoomRafRef.current !== null) {
+      window.cancelAnimationFrame(zoomRafRef.current);
+      zoomRafRef.current = null;
+    }
+    if (pendingZoomRef.current !== null) {
+      const next = pendingZoomRef.current;
+      pendingZoomRef.current = null;
+      onChangeZoomRef.current(next);
+    }
+  }, []);
+
+  const queueZoomChange = useCallback((nextZoom: number) => {
+    pendingZoomRef.current = nextZoom;
+    if (zoomRafRef.current !== null) return;
+    zoomRafRef.current = window.requestAnimationFrame(() => {
+      zoomRafRef.current = null;
+      if (pendingZoomRef.current !== null) {
+        const next = pendingZoomRef.current;
+        pendingZoomRef.current = null;
+        onChangeZoomRef.current(next);
+      }
+    });
+  }, []);
+
   useEffect(() => {
     return () => {
       if (hideTimerRef.current !== null) {
         window.clearTimeout(hideTimerRef.current);
       }
+      if (zoomRafRef.current !== null) {
+        window.cancelAnimationFrame(zoomRafRef.current);
+        zoomRafRef.current = null;
+      }
+      onDraggingChangeRef.current?.(false);
     };
   }, []);
 
@@ -146,6 +184,7 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
 
     e.currentTarget.setPointerCapture?.(e.pointerId);
     setIsDragging(true);
+    onDraggingChangeRef.current?.(true);
     setShowScale(true);
     dragStartRef.current = {
       x: e.clientX,
@@ -164,14 +203,16 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
       0,
       1
     );
-    onChangeZoom(normToZoom(nextNorm, safeMin, safeMax));
+    queueZoomChange(normToZoom(nextNorm, safeMin, safeMax));
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStartRef.current) return;
     e.stopPropagation();
+    flushPendingZoom();
     dragStartRef.current = null;
     setIsDragging(false);
+    onDraggingChangeRef.current?.(false);
     scheduleHide(950);
   };
 
@@ -184,7 +225,7 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
     setShowScale(true);
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     const nextNorm = clamp(norm + delta / 420, 0, 1);
-    onChangeZoom(normToZoom(nextNorm, safeMin, safeMax));
+    queueZoomChange(normToZoom(nextNorm, safeMin, safeMax));
     scheduleHide(1100);
   };
 
@@ -284,7 +325,9 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
                   fontSize={isClose ? '12' : '10.5'}
                   fontWeight={isClose ? '600' : '400'}
                   fontFamily="'JetBrains Mono', monospace"
-                  style={{filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.85))'}}
+                  stroke="rgba(5,5,7,0.78)"
+                  strokeWidth="2.5"
+                  paintOrder="stroke"
                   transform={`rotate(${ang} ${cx} ${cy})`}
                 >
                   {formatZoomLabel(val)}
@@ -295,10 +338,13 @@ export const ZoomDial: React.FC<ZoomDialProps> = ({
         </g>
 
         {/* Fixed center index mark (NEVER moves) — clean hairline + minimal inverted pointer */}
-        <g style={{filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.9))'}}>
+        <g>
           <polygon
             points={`${cx - 3},${cy - radius - 11} ${cx + 3},${cy - radius - 11} ${cx},${cy - radius - 6.5}`}
             fill="#ECEFF4"
+            stroke="rgba(5,5,7,0.7)"
+            strokeWidth="1.2"
+            paintOrder="stroke"
           />
           <line
             x1={cx}

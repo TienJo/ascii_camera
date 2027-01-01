@@ -658,12 +658,24 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const nativeMirrorRef = useRef(false);
     const nativeModeRef = useRef(false);
     const lastNativeSeqRef = useRef(0);
+    const lastNativeProgressTsRef = useRef(0);
+    const nativeOpeningRef = useRef(false);
     const nativePumpBusyRef = useRef(false);
     const nativePumpTimerRef = useRef<number | null>(null);
+    const ensureNativePollRef = useRef<(() => void) | null>(null);
     const lastNativeActiveIdRef = useRef<string | null>(null);
     const lastNativeCapsKeyRef = useRef<string>('');
     const nativeReadyFiredRef = useRef(false);
     const nativeLensesRef = useRef<NativeCameraLens[]>([]);
+    const lastRetryKeyRef = useRef<number>(cameraRetryKey);
+    const lastSentNativeZoomRef = useRef<number>(-1);
+    const hwZoomInFlightRef = useRef(false);
+    const pendingHwZoomRef = useRef<number | null>(null);
+    const prevCamLifecycleRef = useRef<{
+      sourceMode: MediaSourceMode;
+      facingMode: 'environment' | 'user';
+      retryKey: number;
+    }>({sourceMode, facingMode, retryKey: cameraRetryKey});
 
     const engineRef = useRef<AsciiShaderEngine | null>(null);
     const filmEngineRef = useRef<FilmShaderEngine | null>(null);
@@ -782,8 +794,12 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       uploadKindRef.current = uploadedKind;
     }, [uploadedKind]);
 
-    const applyZoomToActiveTrack = useCallback(async (requestedZoom: number) => {
+    const applyZoomToActiveTrack = useCallback((requestedZoom: number, force = false) => {
       if (nativeModeRef.current && window.AndroidCameraBridge?.setNativeZoom) {
+        if (!force && Math.abs(requestedZoom - lastSentNativeZoomRef.current) < 0.01) {
+          return;
+        }
+        lastSentNativeZoomRef.current = requestedZoom;
         try {
           const raw = window.AndroidCameraBridge.setNativeZoom(requestedZoom);
           const parsed = raw ? JSON.parse(raw) : {};
@@ -816,47 +832,66 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
 
       if (track && hwRange?.hasHwZoom && track.readyState === 'live') {
         const hwTarget = clamp(relativeZoom, hwRange.min, hwRange.max);
-        try {
-          await track.applyConstraints({
-            advanced: [{zoom: hwTarget} as MediaTrackConstraintSet],
-          });
-          digitalCropScaleRef.current = Math.max(
-            1.0,
-            relativeZoom / Math.max(hwTarget, 0.25)
-          );
+        // Immediately update digital crop fallback so preview tracks smoothly with zero lag
+        digitalCropScaleRef.current = Math.max(
+          1.0,
+          relativeZoom / Math.max(hwTarget, 0.25)
+        );
+        pendingHwZoomRef.current = hwTarget;
+        if (hwZoomInFlightRef.current) {
           return;
-        } catch {
-          try {
-            await track.applyConstraints({
-              zoom: hwTarget,
-            } as unknown as MediaTrackConstraints);
-            digitalCropScaleRef.current = Math.max(
-              1.0,
-              relativeZoom / Math.max(hwTarget, 0.25)
-            );
-            return;
-          } catch {
-            // Fall back to crisp digital crop if driver rejects zoom constraint
-          }
         }
+        const drain = async () => {
+          hwZoomInFlightRef.current = true;
+          try {
+            while (pendingHwZoomRef.current !== null) {
+              const target = pendingHwZoomRef.current;
+              pendingHwZoomRef.current = null;
+              const liveTrack = streamRef.current?.getVideoTracks()[0];
+              if (!liveTrack || liveTrack.readyState !== 'live') break;
+              try {
+                await liveTrack.applyConstraints({
+                  advanced: [{zoom: target} as MediaTrackConstraintSet],
+                });
+              } catch {
+                try {
+                  await liveTrack.applyConstraints({
+                    zoom: target,
+                  } as unknown as MediaTrackConstraints);
+                } catch {
+                  // Driver rejected zoom constraint; rely on crisp digital crop
+                  const curRel = Math.max(
+                    0.5,
+                    zoomRef.current / Math.max(0.4, activeLensMultRef.current)
+                  );
+                  digitalCropScaleRef.current = Math.max(1.0, curRel);
+                  break;
+                }
+              }
+            }
+          } finally {
+            hwZoomInFlightRef.current = false;
+          }
+        };
+        void drain();
+        return;
       }
       digitalCropScaleRef.current = Math.max(1.0, relativeZoom);
     }, []);
 
     useEffect(() => {
-      // Only let React prop override once a stream is active and matches if prop differs
       if (Number.isFinite(activeLensMultiplier) && activeLensMultiplier > 0) {
         activeLensMultRef.current = activeLensMultiplier;
       }
       if (modeRef.current === 'camera') {
-        void applyZoomToActiveTrack(zoomRef.current);
+        applyZoomToActiveTrack(zoomRef.current, true);
       }
     }, [activeLensMultiplier, applyZoomToActiveTrack]);
 
     useEffect(() => {
       zoomRef.current = zoom;
       if (modeRef.current === 'camera') {
-        void applyZoomToActiveTrack(zoom);
+        applyZoomToActiveTrack(zoom);
       } else {
         digitalCropScaleRef.current = Math.max(1.0, zoom);
       }
@@ -914,6 +949,9 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         if (nativeModeRef.current) {
           if (!nativeFrameReadyRef.current) {
             safeRestartCamera();
+          } else {
+            lastNativeProgressTsRef.current = performance.now();
+            ensureNativePollRef.current?.();
           }
           return;
         }
@@ -970,6 +1008,9 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           if (isNativeCameraMode()) {
             if (!nativeModeRef.current || !nativeFrameReadyRef.current) {
               safeRestartCamera();
+            } else {
+              lastNativeProgressTsRef.current = performance.now();
+              ensureNativePollRef.current?.();
             }
             return;
           }
@@ -1157,7 +1198,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         }
       };
 
-      const startNativeCameraFlow = async (nativeLenses: NativeCameraLens[]) => {
+      const startNativeCameraFlow = async (nativeLenses: NativeCameraLens[], isSeamlessSwitch: boolean) => {
         const detected = buildNativeLensList(nativeLenses, facingMode);
         nativeLensesRef.current = nativeLenses;
         lensesRef.current = detected;
@@ -1188,10 +1229,16 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         }
 
         nativeModeRef.current = true;
-        nativeReadyFiredRef.current = false;
-        lastNativeSeqRef.current = 0;
-        lastNativeActiveIdRef.current = null;
-        lastNativeCapsKeyRef.current = '';
+        nativeOpeningRef.current = true;
+        lastSentNativeZoomRef.current = zoomRef.current;
+        if (!isSeamlessSwitch) {
+          nativeReadyFiredRef.current = false;
+          nativeFrameReadyRef.current = false;
+          lastNativeSeqRef.current = 0;
+          lastNativeActiveIdRef.current = null;
+          lastNativeCapsKeyRef.current = '';
+        }
+        lastNativeProgressTsRef.current = performance.now();
 
         const started =
           window.AndroidCameraBridge?.startNativeCamera?.(
@@ -1200,12 +1247,16 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           ) ?? false;
         if (!started) {
           nativeModeRef.current = false;
+          nativeOpeningRef.current = false;
           onCameraErrorRef.current('unavailable');
           return;
         }
 
         const schedulePoll = (delayMs: number) => {
           if (cancelled || !nativeModeRef.current) return;
+          if (nativePumpTimerRef.current !== null) {
+            window.clearTimeout(nativePumpTimerRef.current);
+          }
           nativePumpTimerRef.current = window.setTimeout(() => {
             nativePumpTimerRef.current = null;
             void pollNativeFrame();
@@ -1230,12 +1281,14 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             return;
           }
 
+          nativeOpeningRef.current = Boolean((state as NativeCameraState & {opening?: boolean}).opening);
+
           if (state.error === 'denied') {
             onCameraErrorRef.current('denied');
             schedulePoll(300);
             return;
           }
-          if (state.error && !state.running) {
+          if (state.error && !state.running && !nativeOpeningRef.current) {
             onCameraErrorRef.current('unavailable');
             schedulePoll(300);
             return;
@@ -1277,19 +1330,24 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             };
             hwZoomRangeRef.current = caps;
             onZoomCapabilitiesRef.current?.(caps);
-            void applyZoomToActiveTrack(zoomRef.current);
+            applyZoomToActiveTrack(zoomRef.current, true);
           }
 
           const seq = Number(state.frameSeq ?? 0);
-          if (seq <= 0 || seq === lastNativeSeqRef.current) {
-            schedulePoll(state.running ? 16 : 60);
+          if (seq <= 0 || seq <= lastNativeSeqRef.current) {
+            schedulePoll(state.running ? 16 : 48);
             return;
           }
 
           nativePumpBusyRef.current = true;
+          const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const fetchTimer = abortCtrl
+            ? window.setTimeout(() => abortCtrl.abort(), 1500)
+            : null;
           try {
             const resp = await fetch(`/__native_cam/frame?s=${seq}`, {
               cache: 'no-store',
+              signal: abortCtrl?.signal,
             });
             if (cancelled || !nativeModeRef.current) return;
             if (resp.status === 200) {
@@ -1327,6 +1385,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
                   nativeMirrorRef.current = mirrorHdr;
                   nativeFrameReadyRef.current = true;
                   lastNativeSeqRef.current = hdrSeq;
+                  lastNativeProgressTsRef.current = performance.now();
                   if (!nativeReadyFiredRef.current) {
                     nativeReadyFiredRef.current = true;
                     onCameraReadyRef.current();
@@ -1337,20 +1396,47 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
               }
             }
           } catch {
-            // Keep polling across transient WebView decode hiccups
+            // Keep polling across transient WebView decode hiccups or aborted slow frame fetches
           } finally {
+            if (fetchTimer !== null) window.clearTimeout(fetchTimer);
             nativePumpBusyRef.current = false;
           }
 
           schedulePoll(12);
         };
 
-        schedulePoll(40);
+        ensureNativePollRef.current = () => {
+          if (cancelled || !nativeModeRef.current || hiddenByAppRef.current || pausedRef.current) {
+            return;
+          }
+          if (nativePumpTimerRef.current === null && !nativePumpBusyRef.current) {
+            schedulePoll(12);
+          }
+        };
+
+        schedulePoll(isSeamlessSwitch ? 16 : 36);
       };
 
       const startCamera = async () => {
-        stopCameraStream();
+        const prevLife = prevCamLifecycleRef.current;
+        const retryChanged = prevLife.retryKey !== cameraRetryKey;
+        const facingChanged = prevLife.facingMode !== facingMode;
+        const enteredCamera = prevLife.sourceMode !== 'camera';
+        prevCamLifecycleRef.current = {sourceMode, facingMode, retryKey: cameraRetryKey};
+
         const nativeSupported = isNativeCameraMode();
+        const isSeamlessNativeSwitch =
+          nativeSupported &&
+          nativeModeRef.current &&
+          !enteredCamera &&
+          !facingChanged &&
+          !retryChanged;
+
+        if (!isSeamlessNativeSwitch) {
+          stopCameraStream();
+        } else {
+          stopNativePump();
+        }
 
         if (!nativeSupported) {
           if (
@@ -1370,9 +1456,20 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           return;
         }
 
-        const nativeLenses = getNativeCameraLenses();
+        const needsLensRefresh =
+          nativeLensesRef.current.length === 0 ||
+          retryChanged ||
+          lastRetryKeyRef.current !== cameraRetryKey;
+        if (needsLensRefresh) {
+          lastRetryKeyRef.current = cameraRetryKey;
+        }
+        const nativeLenses = nativeSupported
+          ? needsLensRefresh
+            ? getNativeCameraLenses()
+            : nativeLensesRef.current
+          : getNativeCameraLenses();
         if (nativeSupported && nativeLenses.length > 0) {
-          await startNativeCameraFlow(nativeLenses);
+          await startNativeCameraFlow(nativeLenses, isSeamlessNativeSwitch);
           return;
         }
 
@@ -1559,7 +1656,11 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
 
       return () => {
         cancelled = true;
-        if (sourceMode === 'camera') {
+        // Stop native polling timer cleanly, but DO NOT tear down native CameraDevice
+        // when switching rear lenses — startNativeCamera handles seamless reuse or switch atomically.
+        if (nativeModeRef.current) {
+          stopNativePump();
+        } else if (sourceMode === 'camera') {
           stopCameraStream();
         }
       };
@@ -1576,6 +1677,13 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       stopCameraStream,
       stopNativePump,
     ]);
+
+    // Release camera hardware unconditionally only when CameraCanvas unmounts
+    useEffect(() => {
+      return () => {
+        stopCameraStream();
+      };
+    }, [stopCameraStream]);
 
     const scheduleFocusHide = useCallback((delayMs: number) => {
       if (focusTimerRef.current !== null) {
@@ -1805,12 +1913,22 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           if (pausedRef.current || hiddenByAppRef.current) {
             lastFpsTs = now;
             lastVideoProgressTsRef.current = now;
+            lastNativeProgressTsRef.current = now;
             frameCount = 0;
             return;
           }
 
-          // Frame-stall watchdog for camera mode on Android WebViews
-          if (modeRef.current === 'camera' && streamRef.current) {
+          // Frame-stall watchdog for camera mode on Android WebViews (both Web & Native Camera2)
+          if (modeRef.current === 'camera' && nativeModeRef.current) {
+            if (
+              !nativeOpeningRef.current &&
+              lastNativeProgressTsRef.current > 0 &&
+              now - lastNativeProgressTsRef.current > 3800
+            ) {
+              lastNativeProgressTsRef.current = now;
+              safeRestartCamera();
+            }
+          } else if (modeRef.current === 'camera' && streamRef.current) {
             const video = videoElRef.current;
             if (video && video.readyState >= 2) {
               if (video.currentTime !== lastVideoTimeRef.current) {
@@ -1818,7 +1936,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
                 lastVideoProgressTsRef.current = now;
               } else if (
                 lastVideoProgressTsRef.current > 0 &&
-                now - lastVideoProgressTsRef.current > 2400
+                now - lastVideoProgressTsRef.current > 2600
               ) {
                 lastVideoProgressTsRef.current = now;
                 safeRestartCamera();

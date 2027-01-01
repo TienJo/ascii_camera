@@ -285,6 +285,7 @@ jobs:
           import java.util.Map;
           import java.util.Set;
           import java.util.concurrent.Executor;
+          import java.util.concurrent.atomic.AtomicBoolean;
           import java.util.concurrent.atomic.AtomicInteger;
           import org.json.JSONArray;
           import org.json.JSONObject;
@@ -333,19 +334,28 @@ jobs:
 
               private HandlerThread bgThread;
               private Handler bgHandler;
+              private HandlerThread encThread;
+              private Handler encHandler;
 
               private final Object stateLock = new Object();
               private final AtomicInteger sessionGen = new AtomicInteger(0);
+              private final AtomicBoolean zoomDispatchScheduled = new AtomicBoolean(false);
+              private final AtomicBoolean encodingFrame = new AtomicBoolean(false);
 
               private CameraDevice cameraDevice;
               private CameraCaptureSession captureSession;
               private CaptureRequest.Builder previewBuilder;
               private ImageReader imageReader;
               private CameraCharacteristics activeChars;
+              private String activeOpenCameraId = "";
+              private String activePhysicalCameraId = "";
+              private Runnable pendingAfterClose;
+              private boolean closingCamera = false;
 
               private volatile FramePacket latestFrame;
               private volatile long frameSeq = 0;
               private volatile boolean running = false;
+              private volatile boolean opening = false;
               private volatile String activeCameraId = "";
               private volatile String requestedLensId = "";
               private volatile String activeFacing = "environment";
@@ -355,6 +365,7 @@ jobs:
               private volatile boolean activeHasHwZoom = false;
               private volatile float activeAppliedHwZoom = 1.0f;
               private volatile float targetAbsZoom = 1.0f;
+              private volatile float lastAppliedAbsZoom = -1.0f;
               private volatile int activeRotationDeg = 90;
               private volatile boolean activeMirror = false;
               private volatile int activeWidth = 0;
@@ -362,13 +373,16 @@ jobs:
               private volatile String lastError = "";
               private volatile boolean physicalBindAttempted = false;
               private volatile String fallbackLogicalId = "";
+              private volatile boolean lensesDiscovered = false;
 
               private final Set<String> failedPhysicalIds = Collections.synchronizedSet(new HashSet<>());
               private List<LensRecord> cachedLenses = new ArrayList<>();
 
-              // Reusable encoding buffers on bgThread only
+              // Reusable encoding buffers on encThread only
               private byte[] nv21Buffer;
-              private ByteArrayOutputStream jpegStream = new ByteArrayOutputStream(131072);
+              private byte[] uvScratchU;
+              private byte[] uvScratchV;
+              private ByteArrayOutputStream jpegStream = new ByteArrayOutputStream(98304);
               private Runnable afResetRunnable;
 
               public NativeCameraEngine(Activity activity) {
@@ -378,9 +392,14 @@ jobs:
 
               private synchronized void ensureThread() {
                   if (bgThread == null || !bgThread.isAlive()) {
-                      bgThread = new HandlerThread("NativeCamBG");
+                      bgThread = new HandlerThread("NativeCamControl", android.os.Process.THREAD_PRIORITY_DISPLAY);
                       bgThread.start();
                       bgHandler = new Handler(bgThread.getLooper());
+                  }
+                  if (encThread == null || !encThread.isAlive()) {
+                      encThread = new HandlerThread("NativeCamEncode", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                      encThread.start();
+                      encHandler = new Handler(encThread.getLooper());
                   }
               }
 
@@ -389,11 +408,20 @@ jobs:
                   if (bgThread != null) {
                       bgThread.quitSafely();
                       try {
-                          bgThread.join(400);
+                          bgThread.join(450);
                       } catch (InterruptedException ignored) {
                       }
                       bgThread = null;
                       bgHandler = null;
+                  }
+                  if (encThread != null) {
+                      encThread.quitSafely();
+                      try {
+                          encThread.join(450);
+                      } catch (InterruptedException ignored) {
+                      }
+                      encThread = null;
+                      encHandler = null;
                   }
               }
 
@@ -641,6 +669,7 @@ jobs:
 
                   synchronized (stateLock) {
                       cachedLenses = all;
+                      lensesDiscovered = !all.isEmpty();
                   }
                   return all;
               }
@@ -692,7 +721,13 @@ jobs:
               }
 
               public String getCameraLensesJson() {
-                  List<LensRecord> list = discoverLensesInternal();
+                  List<LensRecord> list;
+                  synchronized (stateLock) {
+                      list = lensesDiscovered ? new ArrayList<>(cachedLenses) : null;
+                  }
+                  if (list == null) {
+                      list = discoverLensesInternal();
+                  }
                   JSONArray arr = new JSONArray();
                   try {
                       for (LensRecord r : list) {
@@ -763,36 +798,7 @@ jobs:
                   return findLens("__rear__");
               }
 
-              public boolean startCamera(final String lensId, final double initialZoom) {
-                  if (manager == null || !hasPermission()) {
-                      lastError = "denied";
-                      return false;
-                  }
-                  ensureThread();
-                  final float safeZoom = (float) Math.max(0.4, Math.min(20.0, initialZoom));
-                  targetAbsZoom = safeZoom;
-                  requestedLensId = lensId == null ? "" : lensId;
-                  lastError = "";
-
-                  final int gen = sessionGen.incrementAndGet();
-                  bgHandler.post(() -> {
-                      closeCameraInternal();
-                      if (gen != sessionGen.get()) return;
-
-                      LensRecord target = findLens(requestedLensId);
-                      if (target == null) {
-                          lastError = "unavailable";
-                          return;
-                      }
-
-                      openTargetLens(target, gen, false);
-                  });
-                  return true;
-              }
-
-              private void openTargetLens(final LensRecord target, final int gen, final boolean forceLogicalFallback) {
-                  if (gen != sessionGen.get() || !hasPermission()) return;
-
+              private String[] resolveOpenIds(LensRecord target, boolean forceLogicalFallback) {
                   String openId = target.openCameraId;
                   String physId = "";
                   float lensBaseMult = target.multiplier > 0f ? target.multiplier : 1.0f;
@@ -802,7 +808,6 @@ jobs:
                       lensBaseMult = 1.0f;
                   } else if (!target.isTopLevel) {
                       if ("probe".equals(target.source)) {
-                          // Probed OEM-hidden lenses are often directly openable; fall back to logical camera on failure.
                           if (!forceLogicalFallback && !failedPhysicalIds.contains(target.cameraId)) {
                               openId = target.cameraId;
                           } else if (!target.parentLogicalId.isEmpty()) {
@@ -824,10 +829,80 @@ jobs:
                           }
                       }
                   }
+                  return new String[]{openId, physId, String.valueOf(lensBaseMult)};
+              }
 
-                  final String finalOpenId = openId;
-                  final String finalPhysId = physId;
-                  final float finalBaseMult = lensBaseMult;
+              public boolean startCamera(final String lensId, final double initialZoom) {
+                  if (manager == null || !hasPermission()) {
+                      lastError = "denied";
+                      return false;
+                  }
+                  ensureThread();
+                  final float safeZoom = (float) Math.max(0.4, Math.min(20.0, initialZoom));
+                  targetAbsZoom = safeZoom;
+                  requestedLensId = lensId == null ? "" : lensId;
+                  lastError = "";
+
+                  final int gen = sessionGen.incrementAndGet();
+                  final Handler h = bgHandler;
+                  if (h == null) return false;
+                  h.post(() -> {
+                      if (gen != sessionGen.get()) return;
+
+                      LensRecord target = findLens(requestedLensId);
+                      if (target == null) {
+                          opening = false;
+                          lastError = "unavailable";
+                          return;
+                      }
+
+                      // Fast path: reuse currently open logical/physical CameraDevice without tearing down the session!
+                      String[] resolved = resolveOpenIds(target, false);
+                      String nextOpenId = resolved[0];
+                      String nextPhysId = resolved[1];
+                      float nextBaseMult = Float.parseFloat(resolved[2]);
+                      boolean canReuse;
+                      synchronized (stateLock) {
+                          canReuse =
+                              running
+                              && cameraDevice != null
+                              && captureSession != null
+                              && previewBuilder != null
+                              && nextOpenId.equals(activeOpenCameraId)
+                              && nextPhysId.equals(activePhysicalCameraId);
+                      }
+                      if (canReuse) {
+                          activeCameraId = target.cameraId;
+                          activeFacing = target.facing;
+                          activeMirror = "user".equals(target.facing);
+                          activeLensMult = nextBaseMult;
+                          lastAppliedAbsZoom = -1.0f;
+                          scheduleZoomDispatch();
+                          return;
+                      }
+
+                      opening = true;
+                      closeCameraInternal(true, () -> {
+                          if (gen != sessionGen.get()) {
+                              opening = false;
+                              return;
+                          }
+                          openTargetLens(target, gen, false);
+                      });
+                  });
+                  return true;
+              }
+
+              private void openTargetLens(final LensRecord target, final int gen, final boolean forceLogicalFallback) {
+                  if (gen != sessionGen.get() || !hasPermission()) {
+                      opening = false;
+                      return;
+                  }
+
+                  String[] resolved = resolveOpenIds(target, forceLogicalFallback);
+                  final String finalOpenId = resolved[0];
+                  final String finalPhysId = resolved[1];
+                  final float finalBaseMult = Float.parseFloat(resolved[2]);
                   physicalBindAttempted = !finalPhysId.isEmpty();
                   fallbackLogicalId = (!target.parentLogicalId.isEmpty() && !target.parentLogicalId.equals(finalOpenId))
                       ? target.parentLogicalId
@@ -845,6 +920,8 @@ jobs:
 
                       activeChars = chars;
                       activeCameraId = target.cameraId;
+                      activeOpenCameraId = finalOpenId;
+                      activePhysicalCameraId = finalPhysId;
                       activeFacing = target.facing;
                       activeMirror = "user".equals(target.facing);
                       activeLensMult = finalBaseMult;
@@ -853,50 +930,75 @@ jobs:
                       activeMaxZoom = zr[1];
                       activeHasHwZoom = zr[1] > zr[0] + 0.05f || zr[0] < 0.95f;
                       activeRotationDeg = computeRotationDeg(metaChars, activeMirror);
+                      lastAppliedAbsZoom = -1.0f;
 
                       final Size streamSize = chooseStreamSize(metaChars);
                       activeWidth = streamSize.getWidth();
                       activeHeight = streamSize.getHeight();
 
-                      if (imageReader != null) {
-                          try { imageReader.close(); } catch (Exception ignored) {}
-                          imageReader = null;
+                      ImageReader newReader = ImageReader.newInstance(streamSize.getWidth(), streamSize.getHeight(), ImageFormat.YUV_420_888, 2);
+                      newReader.setOnImageAvailableListener(this::onImageAvailable, encHandler != null ? encHandler : bgHandler);
+                      synchronized (stateLock) {
+                          if (imageReader != null) {
+                              try { imageReader.close(); } catch (Exception ignored) {}
+                          }
+                          imageReader = newReader;
                       }
-                      imageReader = ImageReader.newInstance(streamSize.getWidth(), streamSize.getHeight(), ImageFormat.YUV_420_888, 3);
-                      imageReader.setOnImageAvailableListener(this::onImageAvailable, bgHandler);
 
                       final CameraDevice.StateCallback stateCallback = new CameraDevice.StateCallback() {
                           @Override
                           public void onOpened(@NonNull CameraDevice camera) {
                               if (gen != sessionGen.get()) {
-                                  camera.close();
+                                  try { camera.close(); } catch (Exception ignored) {}
                                   return;
                               }
-                              cameraDevice = camera;
+                              synchronized (stateLock) {
+                                  cameraDevice = camera;
+                              }
                               createPreviewSession(camera, target, finalPhysId, gen);
                           }
 
                           @Override
+                          public void onClosed(@NonNull CameraDevice camera) {
+                              fireAfterClose();
+                          }
+
+                          @Override
                           public void onDisconnected(@NonNull CameraDevice camera) {
-                              camera.close();
-                              if (cameraDevice == camera) {
-                                  cameraDevice = null;
-                                  running = false;
+                              try { camera.close(); } catch (Exception ignored) {}
+                              synchronized (stateLock) {
+                                  if (cameraDevice == camera) {
+                                      cameraDevice = null;
+                                      running = false;
+                                      opening = false;
+                                  }
                               }
+                              fireAfterClose();
                           }
 
                           @Override
                           public void onError(@NonNull CameraDevice camera, int error) {
-                              camera.close();
-                              if (cameraDevice == camera) {
-                                  cameraDevice = null;
-                                  running = false;
+                              try { camera.close(); } catch (Exception ignored) {}
+                              synchronized (stateLock) {
+                                  if (cameraDevice == camera) {
+                                      cameraDevice = null;
+                                      running = false;
+                                      opening = false;
+                                  }
                               }
+                              fireAfterClose();
                               if (gen != sessionGen.get()) return;
                               if (!forceLogicalFallback && !target.isTopLevel && !target.parentLogicalId.isEmpty()) {
                                   failedPhysicalIds.add(target.cameraId);
-                                  openTargetLens(target, gen, true);
+                                  if (bgHandler != null) {
+                                      bgHandler.postDelayed(() -> {
+                                          if (gen == sessionGen.get()) {
+                                              openTargetLens(target, gen, true);
+                                          }
+                                      }, 120);
+                                  }
                               } else {
+                                  opening = false;
                                   lastError = "camera_error_" + error;
                               }
                           }
@@ -904,12 +1006,20 @@ jobs:
 
                       manager.openCamera(finalOpenId, stateCallback, bgHandler);
                   } catch (SecurityException se) {
+                      opening = false;
                       lastError = "denied";
                   } catch (Exception ex) {
                       if (!forceLogicalFallback && !target.isTopLevel && !target.parentLogicalId.isEmpty()) {
                           failedPhysicalIds.add(target.cameraId);
-                          openTargetLens(target, gen, true);
+                          if (bgHandler != null) {
+                              bgHandler.postDelayed(() -> {
+                                  if (gen == sessionGen.get()) {
+                                      openTargetLens(target, gen, true);
+                                  }
+                              }, 120);
+                          }
                       } else {
+                          opening = false;
                           lastError = "unavailable";
                       }
                   }
@@ -921,8 +1031,15 @@ jobs:
                   final String physId,
                   final int gen
               ) {
-                  if (gen != sessionGen.get() || imageReader == null) return;
-                  final Surface surface = imageReader.getSurface();
+                  ImageReader reader;
+                  synchronized (stateLock) {
+                      reader = imageReader;
+                  }
+                  if (gen != sessionGen.get() || reader == null) {
+                      opening = false;
+                      return;
+                  }
+                  final Surface surface = reader.getSurface();
                   try {
                       final CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
                       builder.addTarget(surface);
@@ -930,7 +1047,10 @@ jobs:
                       builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
                       builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
                       applyZoomToBuilder(builder, targetAbsZoom);
-                      previewBuilder = builder;
+                      lastAppliedAbsZoom = targetAbsZoom;
+                      synchronized (stateLock) {
+                          previewBuilder = builder;
+                      }
 
                       CameraCaptureSession.StateCallback sessionCb = new CameraCaptureSession.StateCallback() {
                           @Override
@@ -939,16 +1059,26 @@ jobs:
                                   try { session.close(); } catch (Exception ignored) {}
                                   return;
                               }
-                              captureSession = session;
+                              synchronized (stateLock) {
+                                  captureSession = session;
+                              }
                               try {
                                   session.setRepeatingRequest(builder.build(), null, bgHandler);
                                   running = true;
+                                  opening = false;
                                   lastError = "";
+                                  if (Math.abs(targetAbsZoom - lastAppliedAbsZoom) > 0.005f) {
+                                      scheduleZoomDispatch();
+                                  }
                               } catch (Exception e) {
+                                  opening = false;
                                   if (!physId.isEmpty()) {
                                       failedPhysicalIds.add(target.cameraId);
-                                      closeCameraInternal();
-                                      openTargetLens(target, gen, true);
+                                      closeCameraInternal(true, () -> {
+                                          if (gen == sessionGen.get()) {
+                                              openTargetLens(target, gen, true);
+                                          }
+                                      });
                                   } else {
                                       lastError = "preview_failed";
                                   }
@@ -958,10 +1088,14 @@ jobs:
                           @Override
                           public void onConfigureFailed(@NonNull CameraCaptureSession session) {
                               if (gen != sessionGen.get()) return;
+                              opening = false;
                               if (!physId.isEmpty()) {
                                   failedPhysicalIds.add(target.cameraId);
-                                  closeCameraInternal();
-                                  openTargetLens(target, gen, true);
+                                  closeCameraInternal(true, () -> {
+                                      if (gen == sessionGen.get()) {
+                                          openTargetLens(target, gen, true);
+                                      }
+                                  });
                               } else {
                                   lastError = "configure_failed";
                               }
@@ -987,10 +1121,14 @@ jobs:
                           camera.createCaptureSession(Collections.singletonList(surface), sessionCb, bgHandler);
                       }
                   } catch (Exception ex) {
+                      opening = false;
                       if (!physId.isEmpty()) {
                           failedPhysicalIds.add(target.cameraId);
-                          closeCameraInternal();
-                          openTargetLens(target, gen, true);
+                          closeCameraInternal(true, () -> {
+                              if (gen == sessionGen.get()) {
+                                  openTargetLens(target, gen, true);
+                              }
+                          });
                       } else {
                           lastError = "session_failed";
                       }
@@ -1030,18 +1168,37 @@ jobs:
                   return 1.0f;
               }
 
+              private void scheduleZoomDispatch() {
+                  final Handler h = bgHandler;
+                  if (h == null) return;
+                  if (!zoomDispatchScheduled.compareAndSet(false, true)) {
+                      return;
+                  }
+                  h.post(() -> {
+                      try {
+                          zoomDispatchScheduled.set(false);
+                          CameraCaptureSession sess;
+                          CaptureRequest.Builder bld;
+                          synchronized (stateLock) {
+                              sess = captureSession;
+                              bld = previewBuilder;
+                          }
+                          if (!running || sess == null || bld == null) return;
+                          float desired = targetAbsZoom;
+                          if (Math.abs(desired - lastAppliedAbsZoom) < 0.005f) return;
+                          applyZoomToBuilder(bld, desired);
+                          lastAppliedAbsZoom = desired;
+                          sess.setRepeatingRequest(bld.build(), null, h);
+                      } catch (Exception ignored) {
+                      }
+                  });
+              }
+
               public String setZoom(final double absZoom) {
                   final float safeZoom = (float) Math.max(0.4, Math.min(20.0, absZoom));
                   targetAbsZoom = safeZoom;
-                  if (bgHandler != null && running && captureSession != null && previewBuilder != null) {
-                      bgHandler.post(() -> {
-                          try {
-                              if (captureSession == null || previewBuilder == null) return;
-                              applyZoomToBuilder(previewBuilder, safeZoom);
-                              captureSession.setRepeatingRequest(previewBuilder.build(), null, bgHandler);
-                          } catch (Exception ignored) {
-                          }
-                      });
+                  if (running && bgHandler != null) {
+                      scheduleZoomDispatch();
                   }
                   float base = Math.max(0.4f, activeLensMult);
                   float rel = Math.max(0.4f, safeZoom / base);
@@ -1125,40 +1282,96 @@ jobs:
               public void stopCamera() {
                   sessionGen.incrementAndGet();
                   running = false;
+                  opening = false;
+                  latestFrame = null;
                   if (bgHandler != null) {
                       if (afResetRunnable != null) {
                           bgHandler.removeCallbacks(afResetRunnable);
                           afResetRunnable = null;
                       }
-                      bgHandler.post(this::closeCameraInternal);
+                      bgHandler.post(() -> closeCameraInternal(false, null));
                   } else {
-                      closeCameraInternal();
+                      closeCameraInternal(false, null);
                   }
               }
 
-              private void closeCameraInternal() {
+              private void fireAfterClose() {
+                  Runnable next;
+                  synchronized (stateLock) {
+                      closingCamera = false;
+                      next = pendingAfterClose;
+                      pendingAfterClose = null;
+                  }
+                  if (next != null) {
+                      Handler h = bgHandler;
+                      if (h != null) {
+                          h.post(next);
+                      } else {
+                          next.run();
+                      }
+                  }
+              }
+
+              private void closeCameraInternal(boolean clearFrame, final Runnable afterClose) {
                   running = false;
-                  if (captureSession != null) {
-                      try { captureSession.stopRepeating(); } catch (Exception ignored) {}
-                      try { captureSession.close(); } catch (Exception ignored) {}
+                  if (clearFrame) {
+                      latestFrame = null;
+                  }
+                  CameraCaptureSession sess;
+                  CameraDevice dev;
+                  ImageReader reader;
+                  synchronized (stateLock) {
+                      sess = captureSession;
                       captureSession = null;
-                  }
-                  if (cameraDevice != null) {
-                      try { cameraDevice.close(); } catch (Exception ignored) {}
+                      dev = cameraDevice;
                       cameraDevice = null;
-                  }
-                  if (imageReader != null) {
-                      try { imageReader.close(); } catch (Exception ignored) {}
+                      reader = imageReader;
                       imageReader = null;
+                      previewBuilder = null;
+                      activeOpenCameraId = "";
+                      activePhysicalCameraId = "";
+                      if (dev != null) {
+                          closingCamera = true;
+                          pendingAfterClose = afterClose;
+                      } else if (closingCamera) {
+                          pendingAfterClose = afterClose;
+                      } else {
+                          pendingAfterClose = null;
+                      }
                   }
-                  previewBuilder = null;
+                  if (sess != null) {
+                      try { sess.stopRepeating(); } catch (Exception ignored) {}
+                      try { sess.close(); } catch (Exception ignored) {}
+                  }
+                  if (reader != null) {
+                      try { reader.close(); } catch (Exception ignored) {}
+                  }
+                  if (dev != null) {
+                      try { dev.close(); } catch (Exception ignored) {}
+                      Handler h = bgHandler;
+                      if (h != null && afterClose != null) {
+                          // Safety fallback in case OEM HAL omits onClosed
+                          h.postDelayed(this::fireAfterClose, 220);
+                      }
+                  } else if (afterClose != null) {
+                      Handler h = bgHandler;
+                      if (h != null) {
+                          if (!closingCamera) {
+                              h.post(afterClose);
+                          } else {
+                              h.postDelayed(this::fireAfterClose, 220);
+                          }
+                      } else if (!closingCamera) {
+                          afterClose.run();
+                      }
+                  }
               }
 
               private Size chooseStreamSize(CameraCharacteristics chars) {
                   StreamConfigurationMap map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-                  if (map == null) return new Size(1280, 720);
+                  if (map == null) return new Size(960, 720);
                   Size[] sizes = map.getOutputSizes(ImageFormat.YUV_420_888);
-                  if (sizes == null || sizes.length == 0) return new Size(1280, 720);
+                  if (sizes == null || sizes.length == 0) return new Size(960, 720);
 
                   Size best = sizes[0];
                   float bestScore = Float.MAX_VALUE;
@@ -1167,10 +1380,10 @@ jobs:
                       int h = s.getHeight();
                       int maxSide = Math.max(w, h);
                       int minSide = Math.min(w, h);
-                      if (maxSide < 640 || maxSide > 1440 || minSide < 480) continue;
+                      if (maxSide < 640 || maxSide > 1280 || minSide < 480) continue;
                       float ratio = (float) maxSide / (float) minSide;
                       float ratioPenalty = Math.abs(ratio - (4f / 3f)) * 450f;
-                      float sizePenalty = Math.abs(maxSide - 1280f);
+                      float sizePenalty = Math.abs(maxSide - 960f);
                       float score = sizePenalty + ratioPenalty;
                       if (score < bestScore) {
                           bestScore = score;
@@ -1180,7 +1393,7 @@ jobs:
                   if (bestScore == Float.MAX_VALUE) {
                       for (Size s : sizes) {
                           int maxSide = Math.max(s.getWidth(), s.getHeight());
-                          float score = Math.abs(maxSide - 1280f);
+                          float score = Math.abs(maxSide - 960f);
                           if (score < bestScore) {
                               bestScore = score;
                               best = s;
@@ -1225,6 +1438,13 @@ jobs:
 
               private void onImageAvailable(ImageReader reader) {
                   Image image = null;
+                  if (!encodingFrame.compareAndSet(false, true)) {
+                      try {
+                          Image dropped = reader.acquireLatestImage();
+                          if (dropped != null) dropped.close();
+                      } catch (Exception ignored) {}
+                      return;
+                  }
                   try {
                       image = reader.acquireLatestImage();
                       if (image == null || !running) {
@@ -1237,7 +1457,7 @@ jobs:
 
                       jpegStream.reset();
                       YuvImage yuvImage = new YuvImage(nv21, ImageFormat.NV21, w, h, null);
-                      if (!yuvImage.compressToJpeg(new Rect(0, 0, w, h), 80, jpegStream)) {
+                      if (!yuvImage.compressToJpeg(new Rect(0, 0, w, h), 72, jpegStream)) {
                           return;
                       }
                       byte[] jpeg = jpegStream.toByteArray();
@@ -1248,6 +1468,7 @@ jobs:
                       if (image != null) {
                           try { image.close(); } catch (Exception ignored) {}
                       }
+                      encodingFrame.set(false);
                   }
               }
 
@@ -1261,7 +1482,7 @@ jobs:
                       nv21Buffer = new byte[totalSize];
                   }
 
-                  // Y plane
+                  // Y plane bulk copy
                   ByteBuffer yBuf = planes[0].getBuffer();
                   int yRowStride = planes[0].getRowStride();
                   int yPixStride = planes[0].getPixelStride();
@@ -1285,7 +1506,7 @@ jobs:
                       }
                   }
 
-                  // Interleave V and U for NV21
+                  // UV plane bulk copy + fast path for semi-planar NV21/NV12
                   ByteBuffer uBuf = planes[1].getBuffer();
                   ByteBuffer vBuf = planes[2].getBuffer();
                   int uRowStride = planes[1].getRowStride();
@@ -1296,6 +1517,36 @@ jobs:
                   int uvWidth = width / 2;
                   int uLimit = uBuf.limit();
                   int vLimit = vBuf.limit();
+
+                  if (vPixStride == 2 && uPixStride == 2 && vRowStride == uRowStride) {
+                      if (uvScratchV == null || uvScratchV.length < vRowStride) {
+                          uvScratchV = new byte[vRowStride];
+                      }
+                      if (uvScratchU == null || uvScratchU.length < uRowStride) {
+                          uvScratchU = new byte[uRowStride];
+                      }
+                      for (int row = 0; row < uvHeight; row++) {
+                          int rowStart = row * vRowStride;
+                          int vCopy = Math.min(vRowStride, Math.max(0, vLimit - rowStart));
+                          int uCopy = Math.min(uRowStride, Math.max(0, uLimit - rowStart));
+                          if (vCopy <= 0 || uCopy <= 0) break;
+                          vBuf.position(rowStart);
+                          vBuf.get(uvScratchV, 0, vCopy);
+                          uBuf.position(rowStart);
+                          uBuf.get(uvScratchU, 0, uCopy);
+                          int maxPairs = Math.min(uvWidth, Math.min((vCopy + 1) / 2, (uCopy + 1) / 2));
+                          for (int col = 0; col < maxPairs; col++) {
+                              int idx = col * 2;
+                              nv21Buffer[pos++] = uvScratchV[idx];
+                              nv21Buffer[pos++] = uvScratchU[idx];
+                          }
+                          for (int col = maxPairs; col < uvWidth; col++) {
+                              nv21Buffer[pos++] = (byte) 128;
+                              nv21Buffer[pos++] = (byte) 128;
+                          }
+                      }
+                      return nv21Buffer;
+                  }
 
                   for (int row = 0; row < uvHeight; row++) {
                       int uRowStart = row * uRowStride;
@@ -1314,6 +1565,7 @@ jobs:
                   try {
                       JSONObject obj = new JSONObject();
                       obj.put("running", running);
+                      obj.put("opening", opening);
                       obj.put("activeCameraId", activeCameraId);
                       obj.put("requestedId", requestedLensId);
                       obj.put("facing", activeFacing);
