@@ -7,7 +7,17 @@ export type EngineMode =
   | 'strokes'
   | 'pbn';
 
-export type AspectRatioMode = 'auto' | '9:16' | '4:5' | '1:1' | '16:9';
+export type AspectRatioMode =
+  | 'auto'
+  | '9:16'
+  | '2:3'
+  | '3:4'
+  | '4:5'
+  | '1:1'
+  | '4:3'
+  | '3:2'
+  | '16:9'
+  | '65:24';
 
 export type MediaSourceMode = 'camera' | 'sample' | 'upload';
 

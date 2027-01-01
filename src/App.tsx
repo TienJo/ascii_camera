@@ -5,8 +5,10 @@ import {
   ImagePlus,
   RefreshCw,
   SlidersHorizontal,
+  Sun,
   SwitchCamera,
 } from 'lucide-react';
+import {AspectRatioDrawer, getMiniFrameSize} from './components/AspectRatioDrawer';
 import {BottomDockPanel} from './components/BottomDockPanel';
 import {
   CameraCanvas,
@@ -21,6 +23,7 @@ import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton'
 import {ZoomDial} from './components/ZoomDial';
 import {FILM_BRANDS, FILM_STOCKS, getFilmStockById} from './data/filmStocks';
 import {
+  ASPECT_RATIO_OPTIONS,
   BUILTIN_PRESETS,
   cloneFilterSettings,
   createDefaultStrokeLayers,
@@ -33,6 +36,7 @@ import {
 } from './data/presets';
 import {usePresetsStorage} from './hooks/usePresetsStorage';
 import {
+  AspectRatioMode,
   AsciiPixelSettings,
   CameraLensInfo,
   CapturedItem,
@@ -116,6 +120,7 @@ export default function App() {
   // Collapsible bottom instrument dock (when collapsed, ONLY the shutter row remains)
   const [dockExpanded, setDockExpanded] = useState(true);
   const [paramsOpen, setParamsOpen] = useState(false);
+  const [ratioDrawerOpen, setRatioDrawerOpen] = useState(false);
   const [filmDrawerOpen, setFilmDrawerOpen] = useState(false);
   const [activeFilmBrand, setActiveFilmBrand] = useState<FilmBrand>(
     () => FILM_STOCKS[0].brand
@@ -140,6 +145,33 @@ export default function App() {
 
   const [liveFps, setLiveFps] = useState<number>(60);
   const [coordinatesText, setCoordinatesText] = useState<string>('CAMERA FEED');
+  const [sensorAspect, setSensorAspect] = useState<number>(4 / 5);
+  const [liveEvBias, setLiveEvBias] = useState<number>(0);
+  const viewportBoxRef = useRef<HTMLDivElement | null>(null);
+  const [viewportSize, setViewportSize] = useState<{w: number; h: number}>({
+    w: 0,
+    h: 0,
+  });
+
+  useEffect(() => {
+    const el = viewportBoxRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setViewportSize((prev) =>
+          Math.abs(prev.w - rect.width) > 0.5 ||
+          Math.abs(prev.h - rect.height) > 0.5
+            ? {w: rect.width, h: rect.height}
+            : prev
+        );
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const {customPresets, savePreset, deletePreset} = usePresetsStorage();
 
@@ -160,6 +192,27 @@ export default function App() {
       ENGINE_MODES.find((m) => m.id === filterSettings.mode)?.label ?? '文字',
     [filterSettings.mode]
   );
+
+  const activeAspectMeta = useMemo(
+    () =>
+      ASPECT_RATIO_OPTIONS.find((opt) => opt.id === frameSettings.aspectRatio) ??
+      ASPECT_RATIO_OPTIONS[0],
+    [frameSettings.aspectRatio]
+  );
+
+  const fittedFrameStyle = useMemo<React.CSSProperties | undefined>(() => {
+    if (viewportSize.w <= 0 || viewportSize.h <= 0) return undefined;
+    const targetRatio = activeAspectMeta.ratio ?? sensorAspect;
+    const boxRatio = viewportSize.w / viewportSize.h;
+    if (boxRatio > targetRatio) {
+      const h = viewportSize.h;
+      const w = Math.max(48, Math.round(h * targetRatio));
+      return {width: `${w}px`, height: `${h}px`};
+    }
+    const w = viewportSize.w;
+    const h = Math.max(48, Math.round(w / targetRatio));
+    return {width: `${w}px`, height: `${h}px`};
+  }, [viewportSize.w, viewportSize.h, activeAspectMeta.ratio, sensorAspect]);
 
   const syncZoomToFocalLength = useCallback(
     (mm: number) => {
@@ -217,6 +270,7 @@ export default function App() {
   const handleSelectFilmBrand = useCallback(
     (brand: FilmBrand) => {
       setParamsOpen(false);
+      setRatioDrawerOpen(false);
       if (filmDrawerOpen && activeFilmBrand === brand) {
         setFilmDrawerOpen(false);
         return;
@@ -230,9 +284,27 @@ export default function App() {
   const handleToggleParamsDrawer = useCallback(() => {
     setParamsOpen((prev) => {
       const next = !prev;
-      if (next) setFilmDrawerOpen(false);
+      if (next) {
+        setFilmDrawerOpen(false);
+        setRatioDrawerOpen(false);
+      }
       return next;
     });
+  }, []);
+
+  const handleToggleRatioDrawer = useCallback(() => {
+    setRatioDrawerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setParamsOpen(false);
+        setFilmDrawerOpen(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSelectAspectRatio = useCallback((ratio: AspectRatioMode) => {
+    setFrameSettings((prev) => ({...prev, aspectRatio: ratio}));
   }, []);
 
   const handleSwitchWorkspace = useCallback((mode: WorkspaceMode) => {
@@ -244,6 +316,7 @@ export default function App() {
 
   const handleDismissDrawers = useCallback(() => {
     setParamsOpen(false);
+    setRatioDrawerOpen(false);
     setFilmDrawerOpen(false);
     setDockExpanded(false);
   }, []);
@@ -253,6 +326,7 @@ export default function App() {
       const next = !prev;
       if (!next) {
         setParamsOpen(false);
+        setRatioDrawerOpen(false);
         setFilmDrawerOpen(false);
       }
       return next;
@@ -260,16 +334,16 @@ export default function App() {
   }, []);
 
   const handleDockHandlePointerDown = useCallback(
-    (e: React.PointerEvent<HTMLButtonElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if ((e.target as HTMLElement).closest('button')) return;
       dockDragStartYRef.current = e.clientY;
       dockSwipedRef.current = false;
-      e.currentTarget.setPointerCapture?.(e.pointerId);
     },
     []
   );
 
   const handleDockHandlePointerMove = useCallback(
-    (e: React.PointerEvent<HTMLButtonElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => {
       if (dockDragStartYRef.current === null || dockSwipedRef.current) return;
       const dy = e.clientY - dockDragStartYRef.current;
       if (dy < -18) {
@@ -283,14 +357,18 @@ export default function App() {
     [handleDismissDrawers]
   );
 
-  const handleDockHandlePointerUp = useCallback(() => {
-    const swiped = dockSwipedRef.current;
-    dockDragStartYRef.current = null;
-    dockSwipedRef.current = false;
-    if (!swiped) {
-      handleToggleDock();
-    }
-  }, [handleToggleDock]);
+  const handleDockHandlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (dockDragStartYRef.current === null) return;
+      const swiped = dockSwipedRef.current;
+      dockDragStartYRef.current = null;
+      dockSwipedRef.current = false;
+      if (!swiped && e.target === e.currentTarget) {
+        handleToggleDock();
+      }
+    },
+    [handleToggleDock]
+  );
 
   const handleUpdateFilm = useCallback(
     <K extends keyof FilmSettings>(key: K, value: FilmSettings[K]) => {
@@ -1092,9 +1170,13 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || selectedCapture) {
         return;
       }
-      if (e.code === 'Escape' && anyDrawerOpen) {
+      if (e.code === 'Escape' && (anyDrawerOpen || ratioDrawerOpen)) {
         e.preventDefault();
-        handleDismissDrawers();
+        if (ratioDrawerOpen) {
+          setRatioDrawerOpen(false);
+        } else {
+          handleDismissDrawers();
+        }
         return;
       }
       if (e.code === 'Space' && !e.repeat) {
@@ -1114,6 +1196,7 @@ export default function App() {
     handleDismissDrawers,
     handleStopAndSaveVideo,
     isRecording,
+    ratioDrawerOpen,
     selectedCapture,
   ]);
 
@@ -1131,51 +1214,62 @@ export default function App() {
 
       {/* CLEAN ROUNDED LIVE VIEWFINDER */}
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#08080A] px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
-        {/* Rounded Live Canvas Frame with subtle cool-silver matte ring */}
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[24px] bg-[#050507] ring-1 ring-[#D8DCE2]/[0.07]">
-          <CameraCanvas
-            ref={cameraRef}
-            sourceMode={sourceMode}
-            sampleSrc={fallbackSample.src}
-            uploadedUrl={uploadedUrl}
-            uploadedKind={uploadedKind}
-            facingMode={facingMode}
-            selectedDeviceId={selectedDeviceId}
-            activeLensMultiplier={activeLensMultiplier}
-            zoom={zoom}
-            cameraRetryKey={cameraRetryKey}
-            isPaused={Boolean(selectedCapture)}
-            workspaceMode={workspaceMode}
-            filmSettings={filmSettings}
-            filterSettings={filterSettings}
-            frameSettings={frameSettings}
-            coordinatesText={coordinatesText}
-            onCameraError={handleCameraError}
-            onCameraReady={handleCameraReady}
-            onLensesDetected={handleLensesDetected}
-            onZoomCapabilities={handleZoomCapabilities}
-            onActiveDeviceChange={handleActiveDeviceChange}
-            onFpsUpdate={setLiveFps}
-          />
+        {/* Centered viewport field where the rounded frame itself grows/shrinks to match aspect ratio */}
+        <div
+          ref={viewportBoxRef}
+          className="relative flex min-h-0 flex-1 items-center justify-center"
+        >
+          {/* Rounded Live Viewfinder Frame (resizes smoothly to exact selected aspect ratio) */}
+          <div
+            style={fittedFrameStyle}
+            className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[24px] bg-[#050507] ring-1 ring-[#D8DCE2]/[0.09] transition-[width,height] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+          >
+            <CameraCanvas
+              ref={cameraRef}
+              sourceMode={sourceMode}
+              sampleSrc={fallbackSample.src}
+              uploadedUrl={uploadedUrl}
+              uploadedKind={uploadedKind}
+              facingMode={facingMode}
+              selectedDeviceId={selectedDeviceId}
+              activeLensMultiplier={activeLensMultiplier}
+              zoom={zoom}
+              cameraRetryKey={cameraRetryKey}
+              isPaused={Boolean(selectedCapture)}
+              workspaceMode={workspaceMode}
+              filmSettings={filmSettings}
+              filterSettings={filterSettings}
+              frameSettings={frameSettings}
+              coordinatesText={coordinatesText}
+              onCameraError={handleCameraError}
+              onCameraReady={handleCameraReady}
+              onLensesDetected={handleLensesDetected}
+              onZoomCapabilities={handleZoomCapabilities}
+              onActiveDeviceChange={handleActiveDeviceChange}
+              onFpsUpdate={setLiveFps}
+              onFrameAspectChange={setSensorAspect}
+              onEvBiasChange={setLiveEvBias}
+            />
 
-          {sourceMode === 'camera' && cameraError && (
-            <button
-              type="button"
-              onClick={handleRetryCamera}
-              aria-label="重新開啟相機"
-              className="absolute inset-0 m-auto flex h-14 w-14 items-center justify-center rounded-full border border-[#D8DCE2]/15 bg-[#121216] text-[#ECEFF4] transition-transform active:scale-95 hover:border-[#D8DCE2]/40 cursor-pointer"
-            >
-              <RefreshCw className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
-            </button>
-          )}
+            {sourceMode === 'camera' && cameraError && (
+              <button
+                type="button"
+                onClick={handleRetryCamera}
+                aria-label="重新開啟相機"
+                className="absolute inset-0 m-auto flex h-14 w-14 items-center justify-center rounded-full border border-[#D8DCE2]/15 bg-[#121216] text-[#ECEFF4] transition-transform active:scale-95 hover:border-[#D8DCE2]/40 cursor-pointer"
+              >
+                <RefreshCw className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            )}
 
-          {showFlash && (
-            <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-[#ECEFF4]" />
-          )}
+            {showFlash && (
+              <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-[#ECEFF4]" />
+            )}
+          </div>
 
-          {/* Situational Top Overlay only (no persistent UI inside viewfinder) */}
+          {/* Situational Top Overlay anchored to outer viewport (never squeezed on XPan/16:9) */}
           {(sourceMode === 'upload' || isRecording) && (
-            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between px-3.5 pt-3">
+            <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-3.5 pt-3">
               <div className="pointer-events-auto">
                 {sourceMode === 'upload' && (
                   <button
@@ -1202,6 +1296,24 @@ export default function App() {
             </div>
           )}
 
+          {/* Quiet tap-to-reset EV readout shown ONLY while brightness bias is non-zero */}
+          {Math.abs(liveEvBias) >= 0.05 && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                cameraRef.current?.resetEvBias();
+              }}
+              aria-label="重設曝光補償"
+              className="absolute top-[18px] right-[64px] z-20 flex items-center gap-1 font-mono-tabular text-[11px] font-medium tracking-[0.04em] text-[#ECEFF4] drop-shadow-[0_1px_4px_rgba(0,0,0,0.92)] transition-opacity hover:opacity-80 active:scale-95 cursor-pointer"
+            >
+              <Sun className="h-3 w-3 text-[#ECEFF4]" strokeWidth={1.7} aria-hidden="true" />
+              <span>
+                {liveEvBias > 0 ? `+${liveEvBias.toFixed(1)}` : liveEvBias.toFixed(1)} EV
+              </span>
+            </button>
+          )}
+
           {/* Floating Direct-Drag Zoom Dial (shows only 1× at idle, hides while any drawer is open) */}
           {(sourceMode === 'camera' || workspaceMode === 'film') && (
             <div
@@ -1224,7 +1336,59 @@ export default function App() {
               />
             </div>
           )}
-          {/* Transparent tap-to-dismiss catcher while any drawer is open (zero blur/dim, suppresses tap-to-focus) */}
+
+          {/* Top-right borderless Aspect Ratio trigger (ratio label stacked beneath frame icon) */}
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={handleToggleRatioDrawer}
+            aria-label={`畫幅比例：${activeAspectMeta.label}`}
+            aria-expanded={ratioDrawerOpen}
+            className={`absolute top-3 right-3 z-30 flex w-[44px] flex-col items-center justify-center gap-[3px] py-1 drop-shadow-[0_1px_5px_rgba(0,0,0,0.95)] transition-all duration-150 active:scale-90 focus-visible:outline-none cursor-pointer ${
+              ratioDrawerOpen ? 'text-[#FFFFFF]' : 'text-[#ECEFF4]/90 hover:text-[#FFFFFF]'
+            }`}
+          >
+            <span
+              className="flex h-[14px] w-[22px] items-center justify-center"
+              aria-hidden="true"
+            >
+              <span
+                className={`rounded-[1px] border-[1.5px] border-current ${
+                  activeAspectMeta.ratio === null ? 'border-dashed' : 'border-solid'
+                }`}
+                style={{
+                  width: `${getMiniFrameSize(activeAspectMeta.ratio).w}px`,
+                  height: `${getMiniFrameSize(activeAspectMeta.ratio).h}px`,
+                }}
+              />
+            </span>
+            <span className="font-mono-tabular text-[9.5px] font-semibold leading-none tracking-tight whitespace-nowrap">
+              {activeAspectMeta.label}
+            </span>
+          </button>
+
+          {/* Compact Vertical Aspect Ratio Strip below the top-right trigger */}
+          <AspectRatioDrawer
+            open={ratioDrawerOpen}
+            value={frameSettings.aspectRatio}
+            onSelect={handleSelectAspectRatio}
+            onClose={() => setRatioDrawerOpen(false)}
+          />
+
+          {/* Transparent tap-to-dismiss catcher while top-right ratio drawer is open */}
+          {ratioDrawerOpen && (
+            <button
+              type="button"
+              aria-label="收合畫幅選單"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                setRatioDrawerOpen(false);
+              }}
+              className="absolute inset-0 z-[25] cursor-default bg-transparent"
+            />
+          )}
+
+          {/* Transparent tap-to-dismiss catcher while any bottom drawer is open (zero blur/dim, suppresses tap-to-focus) */}
           {anyDrawerOpen && (
             <button
               type="button"
@@ -1274,6 +1438,7 @@ export default function App() {
                     filmSettings={filmSettings}
                     onUpdate={handleUpdateFilm}
                     onReset={handleResetFilm}
+                    onClose={() => setParamsOpen(false)}
                   />
                 ) : (
                   <BottomDockPanel
@@ -1310,6 +1475,7 @@ export default function App() {
                     onUpdateFrame={handleUpdateFrame}
                     onSavePreset={handleSavePreset}
                     onDeletePreset={deletePreset}
+                    onClose={() => setParamsOpen(false)}
                   />
                 )}
               </div>
@@ -1326,36 +1492,79 @@ export default function App() {
               />
             )}
 
-            {/* Unified Workspace Switch (藝術 / 底片) + Precision Params Trigger + Symmetrical Focal Readout */}
-            <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center border-b border-[#D8DCE2]/[0.06] px-5 pt-2 pb-1.5">
-              <div className="flex items-center gap-4 justify-self-start">
+            {/* Top grab bar pinned to the top edge of the dock ONLY when no sub-drawer sits above it */}
+            {!subDrawerOpen && (
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.currentTarget.dataset.startY = String(e.clientY);
+                  e.currentTarget.dataset.swiped = '0';
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  const startY = Number(e.currentTarget.dataset.startY ?? NaN);
+                  if (!Number.isFinite(startY) || e.currentTarget.dataset.swiped === '1') return;
+                  if (e.clientY - startY > 18) {
+                    e.currentTarget.dataset.swiped = '1';
+                    handleDismissDrawers();
+                  }
+                }}
+                onPointerUp={(e) => {
+                  const swiped = e.currentTarget.dataset.swiped === '1';
+                  delete e.currentTarget.dataset.startY;
+                  delete e.currentTarget.dataset.swiped;
+                  if (!swiped) handleDismissDrawers();
+                }}
+                onPointerCancel={(e) => {
+                  delete e.currentTarget.dataset.startY;
+                  delete e.currentTarget.dataset.swiped;
+                }}
+                aria-label="收合工具列"
+                className="group flex h-5 w-full touch-none items-center justify-center rounded-t-[20px] pt-1 cursor-pointer"
+              >
+                <span className="h-[3px] w-9 rounded-full bg-[#D8DCE2]/[0.26] transition-all duration-150 group-hover:w-11 group-hover:bg-[#ECEFF4]/50 shadow-[inset_0_1px_1px_rgba(0,0,0,0.65)]" />
+              </button>
+            )}
+
+            {/* Unified Workspace Switch (藝術 / 底片) + Right-Aligned Precision Params Trigger */}
+            <div className={`mx-auto flex max-w-lg items-center justify-between px-4 pb-2 ${subDrawerOpen ? 'pt-2.5' : 'pt-1'}`}>
+              <div
+                role="tablist"
+                aria-label="拍攝模式切換"
+                className="darkroom-well relative inline-grid grid-cols-2 items-center rounded-[9px] p-[3px]"
+              >
+                {/* Sliding cool-silver anodized switch thumb */}
+                <span
+                  aria-hidden="true"
+                  className={`darkroom-key-active pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] w-[calc(50%-3px)] rounded-[6px] transition-transform duration-220 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+                    workspaceMode === 'film' ? 'translate-x-full' : 'translate-x-0'
+                  }`}
+                />
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={workspaceMode === 'art'}
                   onClick={() => handleSwitchWorkspace('art')}
-                  className={`relative py-1 text-[11px] font-medium tracking-[0.1em] transition-colors cursor-pointer ${
+                  className={`relative z-10 flex h-[26px] min-w-[44px] items-center justify-center rounded-[6px] px-2.5 text-[11px] font-medium tracking-[0.06em] transition-colors duration-150 whitespace-nowrap cursor-pointer ${
                     workspaceMode === 'art'
-                      ? 'text-[#ECEFF4]'
-                      : 'text-[#6C7380] hover:text-[#B8BFC9]'
+                      ? 'text-[#08080A]'
+                      : 'text-[#838A96] hover:text-[#D8DCE2]'
                   }`}
                 >
-                  <span>藝術</span>
-                  {workspaceMode === 'art' && (
-                    <span className="absolute right-0 bottom-0 left-0 h-[1.5px] bg-[#ECEFF4]" />
-                  )}
+                  藝術
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={workspaceMode === 'film'}
                   onClick={() => handleSwitchWorkspace('film')}
-                  className={`relative py-1 text-[11px] font-medium tracking-[0.1em] transition-colors cursor-pointer ${
+                  className={`relative z-10 flex h-[26px] min-w-[44px] items-center justify-center rounded-[6px] px-2.5 text-[11px] font-medium tracking-[0.06em] transition-colors duration-150 whitespace-nowrap cursor-pointer ${
                     workspaceMode === 'film'
-                      ? 'text-[#ECEFF4]'
-                      : 'text-[#6C7380] hover:text-[#B8BFC9]'
+                      ? 'text-[#08080A]'
+                      : 'text-[#838A96] hover:text-[#D8DCE2]'
                   }`}
                 >
-                  <span>底片</span>
-                  {workspaceMode === 'film' && (
-                    <span className="absolute right-0 bottom-0 left-0 h-[1.5px] bg-[#ECEFF4]" />
-                  )}
+                  底片
                 </button>
               </div>
 
@@ -1364,150 +1573,143 @@ export default function App() {
                 onClick={handleToggleParamsDrawer}
                 aria-label={workspaceMode === 'film' ? '底片參數' : `${activeModeLabel}參數`}
                 aria-expanded={paramsOpen}
-                className={`flex h-8 w-12 items-center justify-center justify-self-center transition-colors active:scale-95 cursor-pointer ${
-                  paramsOpen ? 'text-[#ECEFF4]' : 'text-[#8F96A3] hover:text-[#ECEFF4]'
+                className={`flex h-8 w-9 items-center justify-center rounded-[8px] transition-colors active:scale-95 cursor-pointer ${
+                  paramsOpen ? 'text-[#FFFFFF]' : 'text-[#8F96A3] hover:text-[#ECEFF4]'
                 }`}
               >
                 {paramsOpen ? (
-                  <ChevronDown className="h-4 w-4 transition-transform duration-200" strokeWidth={1.5} aria-hidden="true" />
+                  <ChevronDown className="h-4 w-4 transition-transform duration-200" strokeWidth={1.6} aria-hidden="true" />
                 ) : (
-                  <SlidersHorizontal className="h-3.5 w-3.5 transition-transform duration-200" strokeWidth={1.5} aria-hidden="true" />
+                  <SlidersHorizontal className="h-4 w-4 transition-transform duration-200" strokeWidth={1.6} aria-hidden="true" />
                 )}
               </button>
-
-              {workspaceMode === 'film' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setParamsOpen(false);
-                    setActiveFilmBrand(activeFilmStock.brand);
-                    setFilmDrawerOpen((prev) => !prev);
-                  }}
-                  aria-label="展開底片膠捲"
-                  aria-expanded={filmDrawerOpen}
-                  className="justify-self-end whitespace-nowrap font-mono-tabular text-[10px] tracking-[0.04em] text-[#8F96A3] transition-colors hover:text-[#ECEFF4] cursor-pointer"
-                >
-                  {activeFilmStock.shortLabel} · {filmSettings.focalLength}mm
-                </button>
-              ) : (
-                <div className="justify-self-end font-mono-tabular text-[10px] tracking-[0.04em] text-[#6C7380]">
-                  {activeModeLabel}
-                </div>
-              )}
             </div>
 
-            {/* Scrollable Mode / Film Brand Rail */}
-            {workspaceMode === 'art' ? (
-              <div
-                role="tablist"
-                aria-label="藝術濾鏡模式"
-                className="no-scrollbar darkroom-rail-fade overflow-x-auto px-3 py-1.5"
-              >
-                <div className="mx-auto flex w-max min-w-full items-center justify-center gap-0.5">
-                  {ENGINE_MODES.map((mode) => {
-                    const active = filterSettings.mode === mode.id;
-                    return (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => handleSwitchMode(mode.id)}
-                        className={`relative flex min-h-[36px] min-w-[50px] shrink-0 items-center justify-center px-2.5 text-[11.5px] tracking-[0.06em] transition-colors whitespace-nowrap cursor-pointer ${
-                          active
-                            ? 'font-medium text-[#ECEFF4]'
-                            : 'font-normal text-[#6C7380] hover:text-[#C8CFD9]'
-                        }`}
-                      >
-                        <span>{mode.label}</span>
-                        {active && (
-                          <span className="absolute bottom-1 left-1/2 h-[1.5px] w-3.5 -translate-x-1/2 bg-[#ECEFF4]" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+            {/* Independent Recessed Lower Panel for Mode / Film Brand Rail */}
+            <div className="mx-auto max-w-lg px-3 pb-2">
+              <div className="darkroom-recessed-panel overflow-hidden rounded-[11px]">
+                {workspaceMode === 'art' ? (
+                  <div
+                    role="tablist"
+                    aria-label="藝術濾鏡模式"
+                    className="no-scrollbar overflow-x-auto px-2 py-0.5"
+                  >
+                    <div className="flex w-full items-center justify-between gap-1">
+                      {ENGINE_MODES.map((mode) => {
+                        const active = filterSettings.mode === mode.id;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => handleSwitchMode(mode.id)}
+                            className={`flex min-h-[30px] flex-1 min-w-[40px] shrink-0 items-center justify-center px-1 text-[11.5px] tracking-[0.04em] transition-colors whitespace-nowrap cursor-pointer ${
+                              active
+                                ? 'font-bold text-[#FFFFFF]'
+                                : 'font-normal text-[#78808E] hover:text-[#D8DCE2]'
+                            }`}
+                          >
+                            <span>{mode.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    role="tablist"
+                    aria-label="底片膠捲廠牌"
+                    className="no-scrollbar darkroom-rail-fade relative overflow-x-auto overscroll-x-contain px-3 pt-2 pb-1.5"
+                  >
+                    <div className="mx-auto flex w-max min-w-full items-end justify-between gap-3">
+                      {FILM_BRANDS.map((brand) => {
+                        const isOpenBrand = filmDrawerOpen && activeFilmBrand === brand.id;
+                        const isLoadedBrand = activeFilmStock.brand === brand.id;
+                        const highlighted = isOpenBrand || (!filmDrawerOpen && isLoadedBrand);
+                        return (
+                          <button
+                            key={brand.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={highlighted}
+                            aria-expanded={isOpenBrand}
+                            aria-label={`${brand.label} 膠捲（${filmBrandCounts[brand.id]} 卷）`}
+                            onClick={() => handleSelectFilmBrand(brand.id)}
+                            className={`group relative flex min-h-[64px] shrink-0 flex-col items-center justify-end pb-0.5 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ECEFF4] rounded-[4px] cursor-pointer ${
+                              isOpenBrand
+                                ? '-translate-y-[6px]'
+                                : highlighted
+                                  ? '-translate-y-[3px]'
+                                  : 'translate-y-0'
+                            }`}
+                          >
+                            <VerticalFilmCanister
+                              brand={brand.id}
+                              size="shelf"
+                              count={filmBrandCounts[brand.id]}
+                              active={highlighted}
+                              open={isOpenBrand}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
-            ) : (
-              <div
-                role="tablist"
-                aria-label="底片膠捲廠牌"
-                className="no-scrollbar darkroom-rail-fade relative overflow-x-auto overscroll-x-contain px-3 pt-2.5 pb-1.5"
-                style={{
-                  background:
-                    'linear-gradient(180deg, rgba(6,6,9,0.18) 0%, rgba(5,5,7,0.55) 72%, rgba(236,239,244,0.035) 100%)',
-                }}
-              >
-                <div className="mx-auto flex w-max min-w-full items-end justify-center gap-2">
-                  {FILM_BRANDS.map((brand) => {
-                    const isOpenBrand = filmDrawerOpen && activeFilmBrand === brand.id;
-                    const isLoadedBrand = activeFilmStock.brand === brand.id;
-                    const highlighted = isOpenBrand || (!filmDrawerOpen && isLoadedBrand);
-                    return (
-                      <button
-                        key={brand.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={highlighted}
-                        aria-expanded={isOpenBrand}
-                        aria-label={`${brand.label} 膠捲（${filmBrandCounts[brand.id]} 卷）`}
-                        onClick={() => handleSelectFilmBrand(brand.id)}
-                        className={`group relative flex min-h-[74px] shrink-0 flex-col items-center justify-end pb-1 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ECEFF4] rounded-[4px] cursor-pointer ${
-                          isOpenBrand
-                            ? '-translate-y-[6px]'
-                            : highlighted
-                              ? '-translate-y-[3px]'
-                              : 'translate-y-0'
-                        }`}
-                      >
-                        <VerticalFilmCanister
-                          brand={brand.id}
-                          size="shelf"
-                          count={filmBrandCounts[brand.id]}
-                          active={highlighted}
-                          open={isOpenBrand}
-                        />
-                        <span
-                          aria-hidden="true"
-                          className={`mt-[4px] h-[1.5px] transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                            isOpenBrand
-                              ? 'w-6 bg-[#ECEFF4] opacity-100'
-                              : highlighted
-                                ? 'w-4 bg-[#D8DCE2]/70 opacity-100'
-                                : 'w-2 bg-[#D8DCE2]/25 opacity-0 group-hover:opacity-60'
-                          }`}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            </div>
           </div>
         </div>
 
-        {/* Minimal Swiss grab / toggle handle above shutter row (tap or swipe up/down) */}
-        <button
-          type="button"
+        {/* Top grab bar on shutter bar ONLY when the entire dock is collapsed */}
+        {!dockExpanded && (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.currentTarget.dataset.startY = String(e.clientY);
+              e.currentTarget.dataset.swiped = '0';
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const startY = Number(e.currentTarget.dataset.startY ?? NaN);
+              if (!Number.isFinite(startY) || e.currentTarget.dataset.swiped === '1') return;
+              if (e.clientY - startY < -18) {
+                e.currentTarget.dataset.swiped = '1';
+                setDockExpanded(true);
+              }
+            }}
+            onPointerUp={(e) => {
+              const swiped = e.currentTarget.dataset.swiped === '1';
+              delete e.currentTarget.dataset.startY;
+              delete e.currentTarget.dataset.swiped;
+              if (!swiped) setDockExpanded(true);
+            }}
+            onPointerCancel={(e) => {
+              delete e.currentTarget.dataset.startY;
+              delete e.currentTarget.dataset.swiped;
+            }}
+            aria-label="展開濾鏡與底片抽屜"
+            aria-expanded={false}
+            className="group flex h-5 w-full touch-none items-center justify-center bg-[#0B0B0E] pt-1 cursor-pointer"
+          >
+            <span className="h-[3px] w-9 rounded-full bg-[#D8DCE2]/[0.24] transition-all duration-150 group-hover:w-11 group-hover:bg-[#ECEFF4]/50 shadow-[inset_0_1px_1px_rgba(0,0,0,0.65)]" />
+          </button>
+        )}
+
+        {/* Primary Sculpted Shutter Row (ONLY persistent bottom bar when collapsed) */}
+        <div
           onPointerDown={handleDockHandlePointerDown}
           onPointerMove={handleDockHandlePointerMove}
           onPointerUp={handleDockHandlePointerUp}
-          onPointerCancel={handleDockHandlePointerUp}
-          aria-label={dockExpanded ? '收合工具列' : '展開濾鏡與底片抽屜'}
-          aria-expanded={dockExpanded}
-          className="group relative z-10 flex h-6 w-full touch-none items-center justify-center bg-[#0B0B0E] cursor-pointer"
+          onPointerCancel={() => {
+            dockDragStartYRef.current = null;
+            dockSwipedRef.current = false;
+          }}
+          className={`mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pb-1.5 ${
+            dockExpanded ? 'pt-3' : 'pt-1'
+          }`}
         >
-          <span
-            className={`h-[3px] rounded-full transition-all duration-200 shadow-[inset_0_1px_1px_rgba(0,0,0,0.65)] ${
-              dockExpanded
-                ? 'w-10 bg-[#D8DCE2]/35 group-hover:bg-[#ECEFF4]/55'
-                : 'w-8 bg-[#D8DCE2]/22 group-hover:w-10 group-hover:bg-[#ECEFF4]/45'
-            }`}
-          />
-        </button>
-
-        {/* Primary Sculpted Shutter Row (ONLY persistent bottom bar when collapsed) */}
-        <div className="mx-auto grid max-w-lg grid-cols-[1fr_auto_1fr] items-center px-5 pt-1 pb-1.5">
           {/* Left: Latest capture thumbnail + architectural Swiss import well */}
           <div className="flex items-center gap-2.5 justify-self-start">
             {latestCapture && (

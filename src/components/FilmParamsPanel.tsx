@@ -8,23 +8,59 @@ interface FilmParamsPanelProps {
   filmSettings: FilmSettings;
   onUpdate: <K extends keyof FilmSettings>(key: K, value: FilmSettings[K]) => void;
   onReset: () => void;
+  onClose?: () => void;
 }
 
 export const FilmParamsPanel: React.FC<FilmParamsPanelProps> = ({
   filmSettings,
   onUpdate,
   onReset,
+  onClose,
 }) => {
   const stock = getFilmStockById(filmSettings.stockId);
+  const dragStartYRef = React.useRef<number | null>(null);
+  const swipedRef = React.useRef(false);
+
+  const handleGrabDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    dragStartYRef.current = e.clientY;
+    swipedRef.current = false;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handleGrabMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (dragStartYRef.current === null || swipedRef.current) return;
+    if (e.clientY - dragStartYRef.current > 18) {
+      swipedRef.current = true;
+      onClose?.();
+    }
+  };
+
+  const handleGrabUp = () => {
+    const swiped = swipedRef.current;
+    dragStartYRef.current = null;
+    swipedRef.current = false;
+    if (!swiped) {
+      onClose?.();
+    }
+  };
 
   return (
-    <div className="darkroom-drawer max-h-[38dvh] overflow-y-auto rounded-t-[20px] px-4 pt-2 pb-4 lg:px-6">
-      {/* Machined top grab indicator */}
-      <div className="flex justify-center pb-2.5" aria-hidden="true">
-        <span className="h-[3px] w-9 rounded-full bg-[#D8DCE2]/[0.18] shadow-[inset_0_1px_1px_rgba(0,0,0,0.65)]" />
-      </div>
+    <div className="darkroom-drawer rounded-t-[20px]">
+      {/* Interactive top grab bar */}
+      <button
+        type="button"
+        onPointerDown={handleGrabDown}
+        onPointerMove={handleGrabMove}
+        onPointerUp={handleGrabUp}
+        onPointerCancel={handleGrabUp}
+        aria-label="收合底片參數"
+        className="group flex h-6 w-full touch-none items-center justify-center rounded-t-[20px] cursor-pointer"
+      >
+        <span className="h-[3px] w-9 rounded-full bg-[#D8DCE2]/[0.26] transition-all duration-150 group-hover:w-11 group-hover:bg-[#ECEFF4]/50 shadow-[inset_0_1px_1px_rgba(0,0,0,0.65)]" />
+      </button>
 
-      <div className="mx-auto max-w-4xl space-y-3.5">
+      <div className="max-h-[36dvh] overflow-y-auto px-4 pt-0.5 pb-4 lg:px-6">
+        <div className="mx-auto max-w-4xl space-y-3.5">
         {/* Clean Swiss stock metadata row + tactile anodized reset */}
         <div className="flex items-center justify-between gap-3 border-b border-[#D8DCE2]/[0.07] pb-2.5">
           <div className="flex min-w-0 items-center gap-2">
@@ -141,6 +177,7 @@ export const FilmParamsPanel: React.FC<FilmParamsPanelProps> = ({
             zeroValue={0}
             onChange={(v) => onUpdate('temperature', v)}
           />
+          </div>
         </div>
       </div>
     </div>

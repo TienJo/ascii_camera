@@ -219,13 +219,19 @@ export const DEFAULT_FRAME_SETTINGS: FrameSettings = {
 export const ASPECT_RATIO_OPTIONS: {
   id: AspectRatioMode;
   label: string;
+  subtitle: string;
   ratio: number | null;
 }[] = [
-  {id: '9:16', label: '9:16', ratio: 9 / 16},
-  {id: '4:5', label: '4:5', ratio: 4 / 5},
-  {id: '1:1', label: '1:1', ratio: 1},
-  {id: '16:9', label: '16:9', ratio: 16 / 9},
-  {id: 'auto', label: '原始', ratio: null},
+  {id: 'auto', label: '原始', subtitle: '感測器', ratio: null},
+  {id: '9:16', label: '9:16', subtitle: '滿版直幅', ratio: 9 / 16},
+  {id: '2:3', label: '2:3', subtitle: '35mm 直', ratio: 2 / 3},
+  {id: '3:4', label: '3:4', subtitle: '經典直幅', ratio: 3 / 4},
+  {id: '4:5', label: '4:5', subtitle: '4×5 大幅', ratio: 4 / 5},
+  {id: '1:1', label: '1:1', subtitle: '6×6 方幅', ratio: 1},
+  {id: '4:3', label: '4:3', subtitle: '645 中幅', ratio: 4 / 3},
+  {id: '3:2', label: '3:2', subtitle: '35mm 橫', ratio: 3 / 2},
+  {id: '16:9', label: '16:9', subtitle: '寬銀幕', ratio: 16 / 9},
+  {id: '65:24', label: 'XPan', subtitle: '65:24 全景', ratio: 65 / 24},
 ];
 
 function makeLayersWithColors(

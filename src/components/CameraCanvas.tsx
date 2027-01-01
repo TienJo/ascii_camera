@@ -117,6 +117,7 @@ export interface CameraCanvasHandle {
   ) => Promise<number>;
   startRecording: () => boolean;
   stopRecording: () => Promise<VideoCaptureResult | null>;
+  resetEvBias: () => void;
 }
 
 interface CameraCanvasProps {
@@ -141,6 +142,8 @@ interface CameraCanvasProps {
   onZoomCapabilities?: (caps: ZoomCapabilities) => void;
   onActiveDeviceChange?: (deviceId: string | null) => void;
   onFpsUpdate?: (fps: number) => void;
+  onFrameAspectChange?: (ratio: number) => void;
+  onEvBiasChange?: (ev: number) => void;
 }
 
 interface FocusReticleState {
@@ -638,6 +641,8 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       onZoomCapabilities,
       onActiveDeviceChange,
       onFpsUpdate,
+      onFrameAspectChange,
+      onEvBiasChange,
     },
     ref
   ) => {
@@ -723,6 +728,9 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     const onLensesDetectedRef = useRef(onLensesDetected);
     const onZoomCapabilitiesRef = useRef(onZoomCapabilities);
     const onActiveDeviceChangeRef = useRef(onActiveDeviceChange);
+    const onFrameAspectChangeRef = useRef(onFrameAspectChange);
+    const onEvBiasChangeRef = useRef(onEvBiasChange);
+    const lastReportedAspectRef = useRef<number>(0);
 
     useEffect(() => {
       onCameraErrorRef.current = onCameraError;
@@ -730,12 +738,16 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
       onLensesDetectedRef.current = onLensesDetected;
       onZoomCapabilitiesRef.current = onZoomCapabilities;
       onActiveDeviceChangeRef.current = onActiveDeviceChange;
+      onFrameAspectChangeRef.current = onFrameAspectChange;
+      onEvBiasChangeRef.current = onEvBiasChange;
     }, [
       onCameraError,
       onCameraReady,
       onLensesDetected,
       onZoomCapabilities,
       onActiveDeviceChange,
+      onFrameAspectChange,
+      onEvBiasChange,
     ]);
 
     useEffect(() => {
@@ -1577,10 +1589,11 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
     }, []);
 
     const handleResetEvBias = useCallback(
-      (e: React.PointerEvent | React.MouseEvent) => {
-        e.stopPropagation();
+      (e?: React.PointerEvent | React.MouseEvent) => {
+        e?.stopPropagation();
         evBiasRef.current = 0;
         setEvBias(0);
+        onEvBiasChangeRef.current?.(0);
         if (typeof navigator !== 'undefined' && navigator.vibrate) {
           navigator.vibrate(10);
         }
@@ -1713,6 +1726,7 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
         if (snappedEv !== prevEv) {
           evBiasRef.current = snappedEv;
           setEvBias(snappedEv);
+          onEvBiasChangeRef.current?.(snappedEv);
         }
       },
       []
@@ -1844,6 +1858,14 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
                 active.height,
                 1080
               );
+
+              if (active.width > 0 && active.height > 0) {
+                const natRatio = active.width / active.height;
+                if (Math.abs(natRatio - lastReportedAspectRef.current) > 0.01) {
+                  lastReportedAspectRef.current = natRatio;
+                  onFrameAspectChangeRef.current?.(natRatio);
+                }
+              }
 
               if (
                 displayCanvas.width !== dims.width ||
@@ -2263,6 +2285,10 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
           recorder.stop();
         });
       },
+
+      resetEvBias: () => {
+        handleResetEvBias();
+      },
     }));
 
     return (
@@ -2292,19 +2318,19 @@ export const CameraCanvas = forwardRef<CameraCanvasHandle, CameraCanvasProps>(
             onPointerMove={handleViewfinderPointerMove}
             onPointerUp={handleViewfinderPointerUp}
             onPointerCancel={handleViewfinderPointerUp}
-            className="block max-h-full max-w-full touch-none object-contain shadow-2xl"
+            className="block h-full w-full touch-none object-cover"
             style={{imageRendering: 'auto'}}
             aria-label="即時相機預覽畫面"
           />
         )}
 
-        {/* Quiet tap-to-reset EV readout shown ONLY while brightness bias is non-zero */}
-        {Math.abs(evBias) >= 0.05 && (
+        {/* Quiet tap-to-reset EV readout shown inside frame only if parent doesn't host it */}
+        {!onEvBiasChange && Math.abs(evBias) >= 0.05 && (
           <button
             type="button"
             onPointerDown={handleResetEvBias}
             aria-label="重設曝光補償"
-            className="absolute top-3 right-3.5 z-10 flex items-center gap-1 font-mono-tabular text-[11px] font-medium tracking-[0.04em] text-[#ECEFF4] drop-shadow-[0_1px_4px_rgba(0,0,0,0.92)] transition-opacity hover:opacity-80 active:scale-95 cursor-pointer"
+            className="absolute top-[18px] right-[64px] z-10 flex items-center gap-1 font-mono-tabular text-[11px] font-medium tracking-[0.04em] text-[#ECEFF4] drop-shadow-[0_1px_4px_rgba(0,0,0,0.92)] transition-opacity hover:opacity-80 active:scale-95 cursor-pointer"
           >
             <Sun className="h-3 w-3 text-[#ECEFF4]" strokeWidth={1.7} aria-hidden="true" />
             <span>{evBias > 0 ? `+${evBias.toFixed(1)}` : evBias.toFixed(1)} EV</span>

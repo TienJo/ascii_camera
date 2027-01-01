@@ -89,6 +89,7 @@ interface BottomDockPanelProps {
   ) => void;
   onSavePreset: (name: string) => void;
   onDeletePreset: (id: string) => void;
+  onClose?: () => void;
 }
 
 interface CompactSliderProps {
@@ -155,6 +156,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
   onUpdateFrame,
   onSavePreset,
   onDeletePreset,
+  onClose,
 }) => {
   const [editingLayerIdx, setEditingLayerIdx] = useState(0);
   const [newPresetName, setNewPresetName] = useState('');
@@ -179,20 +181,48 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
   };
 
   return (
-    <div
-      className="darkroom-drawer max-h-[38dvh] overflow-y-auto rounded-t-[20px] px-4 pt-2 pb-4 lg:max-h-[280px] lg:px-6"
-      onPointerUp={() => {
-        paintValueRef.current = null;
-      }}
-      onPointerLeave={() => {
-        paintValueRef.current = null;
-      }}
-    >
-      {/* Machined top grab indicator */}
-      <div className="flex justify-center pb-2.5" aria-hidden="true">
-        <span className="h-[3px] w-9 rounded-full bg-[#D8DCE2]/[0.18] shadow-[inset_0_1px_1px_rgba(0,0,0,0.65)]" />
-      </div>
-      <div className="mx-auto max-w-4xl">
+    <div className="darkroom-drawer rounded-t-[20px]">
+      {/* Interactive top grab bar */}
+      <button
+        type="button"
+        onPointerDown={(e) => {
+          e.currentTarget.dataset.startY = String(e.clientY);
+          e.currentTarget.dataset.swiped = '0';
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const startY = Number(e.currentTarget.dataset.startY ?? NaN);
+          if (!Number.isFinite(startY) || e.currentTarget.dataset.swiped === '1') return;
+          if (e.clientY - startY > 18) {
+            e.currentTarget.dataset.swiped = '1';
+            onClose?.();
+          }
+        }}
+        onPointerUp={(e) => {
+          const swiped = e.currentTarget.dataset.swiped === '1';
+          delete e.currentTarget.dataset.startY;
+          delete e.currentTarget.dataset.swiped;
+          if (!swiped) onClose?.();
+        }}
+        onPointerCancel={(e) => {
+          delete e.currentTarget.dataset.startY;
+          delete e.currentTarget.dataset.swiped;
+        }}
+        aria-label="收合參數面板"
+        className="group flex h-6 w-full touch-none items-center justify-center rounded-t-[20px] cursor-pointer"
+      >
+        <span className="h-[3px] w-9 rounded-full bg-[#D8DCE2]/[0.26] transition-all duration-150 group-hover:w-11 group-hover:bg-[#ECEFF4]/50 shadow-[inset_0_1px_1px_rgba(0,0,0,0.65)]" />
+      </button>
+      <div
+        className="max-h-[36dvh] overflow-y-auto px-4 pt-0.5 pb-4 lg:max-h-[268px] lg:px-6"
+        onPointerUp={() => {
+          paintValueRef.current = null;
+        }}
+        onPointerLeave={() => {
+          paintValueRef.current = null;
+        }}
+      >
+        <div className="mx-auto max-w-4xl">
         {/* === PARAMS FOR CURRENT MODE ONLY === */}
         {section === 'params' &&
           (filterSettings.mode === 'char' ||
@@ -1209,6 +1239,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

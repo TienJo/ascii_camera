@@ -146,10 +146,37 @@ export const FilmRollDrawer: React.FC<FilmRollDrawerProps> = ({
             : 'pointer-events-none translate-y-full opacity-0'
         }`}
       >
-        {/* Machined top grab indicator */}
-        <div className="flex justify-center pt-2" aria-hidden="true">
-          <span className="h-[3px] w-9 rounded-full bg-[#D8DCE2]/[0.18] shadow-[inset_0_1px_1px_rgba(0,0,0,0.65)]" />
-        </div>
+        {/* Interactive top grab bar */}
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.currentTarget.dataset.startY = String(e.clientY);
+            e.currentTarget.dataset.swiped = '0';
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const startY = Number(e.currentTarget.dataset.startY ?? NaN);
+            if (!Number.isFinite(startY) || e.currentTarget.dataset.swiped === '1') return;
+            if (e.clientY - startY > 18) {
+              e.currentTarget.dataset.swiped = '1';
+              onClose();
+            }
+          }}
+          onPointerUp={(e) => {
+            const swiped = e.currentTarget.dataset.swiped === '1';
+            delete e.currentTarget.dataset.startY;
+            delete e.currentTarget.dataset.swiped;
+            if (!swiped) onClose();
+          }}
+          onPointerCancel={(e) => {
+            delete e.currentTarget.dataset.startY;
+            delete e.currentTarget.dataset.swiped;
+          }}
+          aria-label="收合底片膠捲"
+          className="group flex h-6 w-full touch-none items-center justify-center rounded-t-[20px] cursor-pointer"
+        >
+          <span className="h-[3px] w-9 rounded-full bg-[#D8DCE2]/[0.26] transition-all duration-150 group-hover:w-11 group-hover:bg-[#ECEFF4]/50 shadow-[inset_0_1px_1px_rgba(0,0,0,0.65)]" />
+        </button>
 
         {/* Minimal Swiss header — brand accent hairline, stock metadata & tactile close target */}
         <div className="mx-auto flex max-w-lg items-center justify-between border-b border-[#D8DCE2]/[0.07] px-4 pt-1 pb-1.5">
